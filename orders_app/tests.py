@@ -728,3 +728,135 @@ class OrderUpdateTests(OrderTestBase):
             response.status_code,
             status.HTTP_405_METHOD_NOT_ALLOWED,
         )
+
+
+class OrderCountTests(OrderTestBase):
+    """Test active order counts, authentication and profile validation."""
+
+    def test_customer_can_retrieve_order_count(self):
+        """Allow authenticated customers to retrieve order counts."""
+        self.authenticate(self.customer)
+        response = self.client.get(self.count_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, {"order_count": 1})
+
+    def test_business_can_retrieve_order_count(self):
+        """Allow businesses to retrieve their own order counts."""
+        self.authenticate(self.business)
+        response = self.client.get(self.count_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, {"order_count": 1})
+
+    def test_other_business_can_retrieve_order_count(self):
+        """Allow businesses to retrieve other business order counts."""
+        self.authenticate(self.other_business)
+        response = self.client.get(self.count_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, {"order_count": 1})
+
+    def test_unauthenticated_user_cannot_retrieve_count(self):
+        """Reject order count requests without authentication."""
+        response = self.client.get(self.count_url)
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+    def test_multiple_active_orders_are_counted(self):
+        """Count all active orders assigned to the business."""
+        self.create_order(self.customer, self.business)
+        self.create_order(self.other_customer, self.business)
+        self.authenticate(self.customer)
+        response = self.client.get(self.count_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, {"order_count": 3})
+
+    def test_completed_orders_are_not_counted(self):
+        """Exclude completed orders from the active order count."""
+        self.create_order(self.customer, self.business, Order.Status.COMPLETED)
+        self.authenticate(self.customer)
+        response = self.client.get(self.count_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, {"order_count": 1})
+
+    def test_cancelled_orders_are_not_counted(self):
+        """Exclude cancelled orders from the active order count."""
+        self.create_order(self.customer, self.business, Order.Status.CANCELLED)
+        self.authenticate(self.customer)
+        response = self.client.get(self.count_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, {"order_count": 1})
+
+    def test_foreign_business_orders_are_not_counted(self):
+        """Exclude orders assigned to other business users."""
+        self.create_order(self.customer, self.other_business)
+        self.authenticate(self.customer)
+        response = self.client.get(self.count_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, {"order_count": 1})
+
+    def test_business_without_orders_returns_zero(self):
+        """Return zero for businesses without any orders."""
+        self.authenticate(self.customer)
+        url = reverse("order-count", args=[self.other_business.pk])
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, {"order_count": 0})
+
+    def test_business_without_active_orders_returns_zero(self):
+        """Return zero when all existing orders are completed."""
+        self.order.status = Order.Status.COMPLETED
+        self.order.save()
+        self.authenticate(self.customer)
+        response = self.client.get(self.count_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, {"order_count": 0})
+
+    def test_nonexistent_business_returns_not_found(self):
+        """Return not found for nonexistent business users."""
+        self.authenticate(self.customer)
+        url = reverse("order-count", args=[999999])
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_customer_id_returns_not_found(self):
+        """Reject customer identifiers as business identifiers."""
+        self.authenticate(self.customer)
+        url = reverse("order-count", args=[self.customer.pk])
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_user_without_profile_returns_not_found(self):
+        """Reject identifiers belonging to users without profiles."""
+        user = User.objects.create_user(username="no_profile")
+        self.authenticate(self.customer)
+        url = reverse("order-count", args=[user.pk])
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_order_count_is_integer(self):
+        """Ensure the order count is serialized as an integer."""
+        self.authenticate(self.customer)
+        response = self.client.get(self.count_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsInstance(response.json()["order_count"], int)
+
+    def test_order_count_changes_after_status_update(self):
+        """Ensure completed orders are removed from the active count."""
+        self.authenticate(self.business)
+        response = self.client.patch(
+            self.update_url, {"status": "completed"}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        response = self.client.get(self.count_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, {"order_count": 0})
+
+    def test_post_method_is_not_allowed(self):
+        """Reject POST requests to the order count endpoint."""
+        self.authenticate(self.business)
+        response = self.client.post(self.count_url, {}, format="json")
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
