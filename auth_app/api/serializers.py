@@ -8,6 +8,8 @@ from rest_framework import serializers
 
 from auth_app.models import Profile
 
+from django.contrib.auth import authenticate
+
 
 class RegistrationSerializer(serializers.ModelSerializer):
     """Validate registration data and create a user profile."""
@@ -59,3 +61,24 @@ class RegistrationSerializer(serializers.ModelSerializer):
         user = User.objects.create_user(**validated_data)
         Profile.objects.create(user=user, type=profile_type)
         return user
+
+
+class LoginSerializer(serializers.Serializer):
+    """Validate user credentials for authentication."""
+
+    username = serializers.CharField()
+    password = serializers.CharField(
+        write_only=True,
+        trim_whitespace=False,
+    )
+
+    def validate(self, attrs):
+        """Authenticate the user with the provided credentials."""
+        user = authenticate(
+            username=attrs["username"],
+            password=attrs["password"],
+        )
+        if user is None:
+            raise serializers.ValidationError("Invalid username or password.")
+        attrs["user"] = user
+        return attrs
