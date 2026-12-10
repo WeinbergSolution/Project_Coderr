@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from django.contrib.auth.models import User
 from django.urls import reverse
+from rest_framework import status
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APITestCase
 
@@ -85,3 +86,146 @@ class OrderTestBase(APITestCase):
         self.completed_count_url = reverse(
             "completed-order-count", args=[self.business.pk]
         )
+
+
+class OrderListTests(OrderTestBase):
+    """Test order listing, authentication and response structure."""
+
+    def test_customer_can_list_orders(self):
+        """Ensure customers can retrieve their own orders."""
+        self.authenticate(self.customer)
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]["id"], self.order.pk)
+
+    def test_business_can_list_orders(self):
+        """Ensure businesses can retrieve assigned orders."""
+        self.authenticate(self.business)
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]["id"], self.order.pk)
+
+    def test_unauthenticated_user_cannot_list_orders(self):
+        """Reject order listing without authentication."""
+        response = self.client.get(self.list_url)
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+    def test_customer_cannot_list_foreign_orders(self):
+        """Exclude orders belonging to other customers."""
+        self.create_order(self.other_customer, self.business)
+        self.authenticate(self.customer)
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]["id"], self.order.pk)
+
+    def test_business_cannot_list_foreign_orders(self):
+        """Exclude orders assigned to other business users."""
+        self.create_order(self.customer, self.other_business)
+        self.authenticate(self.business)
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]["id"], self.order.pk)
+
+    def test_customer_without_orders_receives_empty_list(self):
+        """Return an empty list for customers without orders."""
+        self.authenticate(self.other_customer)
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, [])
+
+    def test_business_without_orders_receives_empty_list(self):
+        """Return an empty list for businesses without orders."""
+        self.authenticate(self.other_business)
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, [])
+
+    def test_order_response_fields(self):
+        """Ensure the response contains exactly the required fields."""
+        self.authenticate(self.customer)
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        expected_fields = {
+            "id",
+            "customer_user",
+            "business_user",
+            "title",
+            "revisions",
+            "delivery_time_in_days",
+            "price",
+            "features",
+            "offer_type",
+            "status",
+            "created_at",
+            "updated_at",
+        }
+        self.assertEqual(set(response.data[0]), expected_fields)
+
+    def test_order_response_values(self):
+        """Ensure serialized order values match stored package data."""
+        self.authenticate(self.customer)
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        data = response.data[0]
+        self.assertEqual(data["customer_user"], self.customer.pk)
+        self.assertEqual(data["business_user"], self.business.pk)
+        self.assertEqual(data["title"], self.order.title)
+        self.assertEqual(data["revisions"], self.order.revisions)
+        self.assertEqual(data["features"], self.order.features)
+        self.assertEqual(data["offer_type"], self.order.offer_type)
+        self.assertEqual(data["status"], self.order.status)
+
+    def test_order_price_is_numeric(self):
+        """Ensure the rendered order price is a JSON number."""
+        self.authenticate(self.customer)
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        price = response.json()[0]["price"]
+        self.assertIsInstance(price, (int, float))
+        self.assertEqual(price, float(self.order.price))
+
+    def test_orders_are_not_paginated(self):
+        """Ensure orders are returned as an unpaginated list."""
+        self.authenticate(self.customer)
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsInstance(response.data, list)
+
+    def test_orders_are_sorted_by_creation_date(self):
+        """Ensure newer orders appear before older orders."""
+        newer_order = self.create_order(self.customer, self.business)
+        self.authenticate(self.customer)
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        order_ids = [order["id"] for order in response.data]
+        self.assertEqual(order_ids, [newer_order.pk, self.order.pk])
+
+    def test_orders_include_all_statuses(self):
+        """Ensure order listing includes every supported status."""
+        self.create_order(self.customer, self.business, Order.Status.COMPLETED)
+        self.create_order(self.customer, self.business, Order.Status.CANCELLED)
+        self.authenticate(self.customer)
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        statuses = {order["status"] for order in response.data}
+        self.assertEqual(statuses, set(Order.Status.values))
+
+    def test_order_delivery_time_and_timestamps(self):
+        """Ensure delivery time and timestamps are serialized."""
+        self.authenticate(self.customer)
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        data = response.data[0]
+        self.assertEqual(
+            data["delivery_time_in_days"],
+            self.order.delivery_time_in_days,
+        )
+        self.assertIsNotNone(data["created_at"])
+        self.assertIsNotNone(data["updated_at"])
