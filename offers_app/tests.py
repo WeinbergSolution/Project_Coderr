@@ -924,3 +924,111 @@ class OfferDeleteTests(OfferTestBase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["count"], 0)
         self.assertEqual(response.data["results"], [])
+
+
+class OfferDetailTests(OfferTestBase):
+    """Test the retrieval of individual offer packages."""
+
+    def setUp(self):
+        """Authenticate the customer and prepare a package URL."""
+        super().setUp()
+        self.authenticate(self.customer)
+        self.detail = self.offer.details.get(offer_type="basic")
+        self.detail_url = reverse("offer-detail", args=[self.detail.pk])
+
+    def test_retrieve_offer_detail(self):
+        """Ensure that authenticated users can retrieve packages."""
+        response = self.client.get(self.detail_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["id"], self.detail.pk)
+
+    def test_retrieve_offer_detail_as_owner(self):
+        """Ensure that owners can retrieve their own packages."""
+        self.authenticate(self.business)
+        response = self.client.get(self.detail_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_retrieve_offer_detail_as_other_business(self):
+        """Ensure that other business users can retrieve packages."""
+        self.authenticate(self.other_business)
+        response = self.client.get(self.detail_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_retrieve_offer_detail_unauthenticated(self):
+        """Reject package retrieval by unauthenticated users."""
+        self.client.credentials()
+        response = self.client.get(self.detail_url)
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_retrieve_nonexistent_offer_detail(self):
+        """Return a not found response for nonexistent packages."""
+        url = reverse("offer-detail", args=[99999])
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_offer_detail_response_fields(self):
+        """Ensure that packages contain all required response fields."""
+        response = self.client.get(self.detail_url)
+        expected = {
+            "id",
+            "title",
+            "revisions",
+            "delivery_time_in_days",
+            "price",
+            "features",
+            "offer_type",
+        }
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(set(response.data), expected)
+
+    def test_offer_detail_response_values(self):
+        """Ensure that the response contains the stored package data."""
+        response = self.client.get(self.detail_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["title"], self.detail.title)
+        self.assertEqual(response.data["revisions"], 3)
+        self.assertEqual(response.data["delivery_time_in_days"], 7)
+        self.assertEqual(response.data["price"], Decimal("100.00"))
+        self.assertEqual(response.data["features"], self.detail.features)
+        self.assertEqual(response.data["offer_type"], "basic")
+
+    def test_offer_detail_price_is_numeric(self):
+        """Ensure that the rendered JSON price is numeric."""
+        response = self.client.get(self.detail_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        price = response.json()["price"]
+        self.assertIsInstance(price, (int, float))
+        self.assertEqual(price, 100)
+
+    def test_retrieve_all_package_types(self):
+        """Ensure that all available package types can be retrieved."""
+        for detail in self.offer.details.all():
+            with self.subTest(offer_type=detail.offer_type):
+                url = reverse("offer-detail", args=[detail.pk])
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, status.HTTP_200_OK)
+                self.assertEqual(response.data["offer_type"], detail.offer_type)
+
+    def test_offer_detail_ignores_list_filters(self):
+        """Ensure that list filters do not affect package retrieval."""
+        params = {"min_price": 99999, "search": "nonexistent"}
+        response = self.client.get(self.detail_url, params)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["id"], self.detail.pk)
+
+    def test_offer_detail_write_methods_not_allowed(self):
+        """Ensure that individual packages cannot be modified directly."""
+        for method in ("post", "put", "patch", "delete"):
+            with self.subTest(method=method):
+                request = getattr(self.client, method)
+                response = request(self.detail_url)
+                self.assertEqual(
+                    response.status_code,
+                    status.HTTP_405_METHOD_NOT_ALLOWED,
+                )
+
+    def test_retrieve_deleted_offer_detail(self):
+        """Ensure that deleted packages can no longer be retrieved."""
+        self.offer.delete()
+        response = self.client.get(self.detail_url)
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
