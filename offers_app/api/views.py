@@ -3,13 +3,21 @@
 from django.db.models import Min
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import filters, generics
+from rest_framework.permissions import IsAuthenticated
 
 from offers_app.models import Offer
 
 from .filters import OfferFilter
 from .pagination import OfferPagination
-from .permissions import IsBusinessUserOrReadOnly
-from .serializers import OfferListSerializer, OfferWriteSerializer
+from .permissions import (
+    IsBusinessUserOrReadOnly,
+    IsOfferOwnerOrReadOnly,
+)
+from .serializers import (
+    OfferListSerializer,
+    OfferRetrieveSerializer,
+    OfferWriteSerializer,
+)
 
 
 def get_offer_queryset():
@@ -52,3 +60,24 @@ class OfferListCreateView(generics.ListCreateAPIView):
     def perform_create(self, serializer):
         """Assign the authenticated user as the offer owner."""
         serializer.save(user=self.request.user)
+
+
+class OfferRetrieveUpdateDestroyView(generics.RetrieveUpdateDestroyAPIView):
+    """Retrieve, update and delete individual offers."""
+
+    permission_classes = [
+        IsAuthenticated,
+        IsOfferOwnerOrReadOnly,
+    ]
+    http_method_names = ["get", "patch", "delete", "head", "options"]
+    filter_backends = []
+
+    def get_queryset(self):
+        """Return the optimized offer queryset."""
+        return get_offer_queryset()
+
+    def get_serializer_class(self):
+        """Select the serializer based on the request method."""
+        if self.request.method == "PATCH":
+            return OfferWriteSerializer
+        return OfferRetrieveSerializer
