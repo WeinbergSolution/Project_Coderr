@@ -475,3 +475,256 @@ class OrderCreateTests(OrderTestBase):
         order = Order.objects.get(pk=response.data["id"])
         self.assertEqual(order.customer_user, self.customer)
         self.assertEqual(order.business_user, self.business)
+
+
+class OrderUpdateTests(OrderTestBase):
+    """Test order status updates, permissions and validation."""
+
+    def update_order_status(self, order_status):
+        """Submit an authenticated order status update."""
+        self.authenticate(self.business)
+        return self.client.patch(
+            self.update_url,
+            {"status": order_status},
+            format="json",
+        )
+
+    def test_business_can_complete_order(self):
+        """Allow assigned businesses to complete orders."""
+        response = self.update_order_status(Order.Status.COMPLETED)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.status, Order.Status.COMPLETED)
+
+    def test_business_can_cancel_order(self):
+        """Allow assigned businesses to cancel orders."""
+        response = self.update_order_status(Order.Status.CANCELLED)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.status, Order.Status.CANCELLED)
+
+    def test_business_can_restore_order_status(self):
+        """Allow businesses to restore the in-progress status."""
+        self.order.status = Order.Status.COMPLETED
+        self.order.save()
+        response = self.update_order_status(Order.Status.IN_PROGRESS)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.status, Order.Status.IN_PROGRESS)
+
+    def test_customer_cannot_update_order(self):
+        """Reject order status updates by customers."""
+        self.authenticate(self.customer)
+        response = self.client.patch(
+            self.update_url,
+            {"status": "completed"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.status, Order.Status.IN_PROGRESS)
+
+    def test_other_business_cannot_update_order(self):
+        """Reject updates by businesses not assigned to the order."""
+        self.authenticate(self.other_business)
+        response = self.client.patch(
+            self.update_url,
+            {"status": "completed"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.status, Order.Status.IN_PROGRESS)
+
+    def test_unauthenticated_user_cannot_update_order(self):
+        """Reject order updates without authentication."""
+        response = self.client.patch(
+            self.update_url,
+            {"status": "completed"},
+            format="json",
+        )
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+    def test_user_without_profile_cannot_update_order(self):
+        """Reject order updates by users without profiles."""
+        user = User.objects.create_user(username="no_profile")
+        Token.objects.create(user=user)
+        self.authenticate(user)
+        response = self.client.patch(
+            self.update_url,
+            {"status": "completed"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_nonexistent_order_returns_not_found(self):
+        """Return not found when the requested order does not exist."""
+        self.authenticate(self.business)
+        url = reverse("order-update", args=[999999])
+        response = self.client.patch(
+            url,
+            {"status": "completed"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_invalid_order_status(self):
+        """Reject unsupported order status values."""
+        response = self.update_order_status("invalid")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.status, Order.Status.IN_PROGRESS)
+
+    def test_empty_order_status(self):
+        """Reject empty order status values."""
+        response = self.update_order_status("")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_null_order_status(self):
+        """Reject null order status values."""
+        response = self.update_order_status(None)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_missing_order_status(self):
+        """Reject requests without an order status."""
+        self.authenticate(self.business)
+        response = self.client.patch(self.update_url, {}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("status", response.data)
+
+    def test_order_price_cannot_be_updated(self):
+        """Reject attempts to modify the stored order price."""
+        self.authenticate(self.business)
+        response = self.client.patch(
+            self.update_url,
+            {"status": "completed", "price": 1},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.price, Decimal("100.00"))
+        self.assertEqual(self.order.status, Order.Status.IN_PROGRESS)
+
+    def test_order_title_cannot_be_updated(self):
+        """Reject attempts to modify the stored order title."""
+        self.authenticate(self.business)
+        response = self.client.patch(
+            self.update_url,
+            {"status": "completed", "title": "Modified"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.title, "Basic Package")
+
+    def test_order_participants_cannot_be_updated(self):
+        """Reject attempts to change order participants."""
+        self.authenticate(self.business)
+        payload = {
+            "status": "completed",
+            "customer_user": self.other_customer.pk,
+            "business_user": self.other_business.pk,
+        }
+        response = self.client.patch(self.update_url, payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.customer_user, self.customer)
+        self.assertEqual(self.order.business_user, self.business)
+
+    def test_unknown_fields_are_rejected(self):
+        """Reject fields that are not part of the update serializer."""
+        self.authenticate(self.business)
+        response = self.client.patch(
+            self.update_url,
+            {"status": "completed", "unknown_field": "value"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("unknown_field", response.data)
+
+    def test_update_response_fields(self):
+        """Ensure status updates return the complete order data."""
+        response = self.update_order_status(Order.Status.COMPLETED)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        expected_fields = {
+            "id",
+            "customer_user",
+            "business_user",
+            "title",
+            "revisions",
+            "delivery_time_in_days",
+            "price",
+            "features",
+            "offer_type",
+            "status",
+            "created_at",
+            "updated_at",
+        }
+        self.assertEqual(set(response.data), expected_fields)
+
+    def test_update_response_status(self):
+        """Ensure the response contains the updated order status."""
+        response = self.update_order_status(Order.Status.COMPLETED)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["status"], Order.Status.COMPLETED)
+        self.assertEqual(response.data["id"], self.order.pk)
+
+    def test_status_update_preserves_package_data(self):
+        """Ensure status updates preserve the original package data."""
+        response = self.update_order_status(Order.Status.COMPLETED)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.order.refresh_from_db()
+        for field, value in self.get_package_data().items():
+            with self.subTest(field=field):
+                self.assertEqual(getattr(self.order, field), value)
+
+    def test_status_update_changes_updated_at(self):
+        """Ensure status updates refresh the modification timestamp."""
+        previous_timestamp = self.order.updated_at
+        response = self.update_order_status(Order.Status.COMPLETED)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.order.refresh_from_db()
+        self.assertGreater(self.order.updated_at, previous_timestamp)
+
+    def test_status_update_preserves_created_at(self):
+        """Ensure status updates preserve the creation timestamp."""
+        previous_timestamp = self.order.created_at
+        response = self.update_order_status(Order.Status.COMPLETED)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.created_at, previous_timestamp)
+
+    def test_put_method_is_not_allowed(self):
+        """Reject full order replacement requests."""
+        self.authenticate(self.business)
+        response = self.client.put(
+            self.update_url,
+            {"status": "completed"},
+            format="json",
+        )
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
+
+    def test_delete_method_is_not_allowed(self):
+        """Reject order deletion requests."""
+        self.authenticate(self.business)
+        response = self.client.delete(self.update_url)
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
+        self.assertTrue(Order.objects.filter(pk=self.order.pk).exists())
+
+    def test_get_method_is_not_allowed(self):
+        """Reject individual order retrieval requests."""
+        self.authenticate(self.business)
+        response = self.client.get(self.update_url)
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
