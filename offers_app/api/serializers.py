@@ -1,6 +1,7 @@
 """Serializers for offers and offer details."""
 
 from django.contrib.auth.models import User
+from django.db import transaction
 from rest_framework import serializers
 from rest_framework.reverse import reverse
 
@@ -137,3 +138,72 @@ class OfferRetrieveSerializer(OfferListSerializer):
             "min_delivery_time",
         )
         read_only_fields = fields
+
+
+class OfferWriteSerializer(serializers.ModelSerializer):
+    """Create and update offers with nested offer packages."""
+
+    details = OfferDetailSerializer(many=True)
+
+    class Meta:
+        """Define the writable offer fields."""
+
+        model = Offer
+        fields = (
+            "id",
+            "title",
+            "image",
+            "description",
+            "details",
+        )
+        read_only_fields = ("id",)
+
+    def validate_details(self, value):
+        """Validate package types and prevent duplicate packages."""
+        if any("offer_type" not in detail for detail in value):
+            raise serializers.ValidationError("Each package requires an offer type.")
+        offer_types = [detail["offer_type"] for detail in value]
+        if len(offer_types) != len(set(offer_types)):
+            raise serializers.ValidationError("Offer package types must be unique.")
+        if self.instance is None:
+            self.validate_required_packages(offer_types)
+        return value
+
+    def validate_required_packages(self, offer_types):
+        """Require all available package types when creating an offer."""
+        required_types = set(OfferDetail.OfferType.values)
+        if set(offer_types) != required_types:
+            raise serializers.ValidationError(
+                "An offer requires basic, standard and premium packages."
+            )
+
+    @transaction.atomic
+    def create(self, validated_data):
+        """Create an offer and all associated packages atomically."""
+        details = validated_data.pop("details")
+        offer = Offer.objects.create(**validated_data)
+        self.create_details(offer, details)
+        return offer
+
+    def create_details(self, offer, details):
+        """Create the packages belonging to an offer."""
+        for detail in details:
+            OfferDetail.objects.create(offer=offer, **detail)
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        """Update an offer and its supplied packages atomically."""
+        details = validated_data.pop("details", [])
+        instance = super().update(instance, validated_data)
+        self.update_details(instance, details)
+        return instance
+
+    def update_details(self, offer, details):
+        """Update existing packages without changing their identities."""
+        for detail in details:
+            offer_type = detail.pop("offer_type")
+            updated = offer.details.filter(offer_type=offer_type).update(**detail)
+            if not updated:
+                raise serializers.ValidationError(
+                    "The specified offer package does not exist."
+                )
