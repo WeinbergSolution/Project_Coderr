@@ -229,3 +229,249 @@ class OrderListTests(OrderTestBase):
         )
         self.assertIsNotNone(data["created_at"])
         self.assertIsNotNone(data["updated_at"])
+
+
+class OrderCreateTests(OrderTestBase):
+    """Test order creation, permissions and package validation."""
+
+    def test_customer_can_create_order(self):
+        """Ensure customers can create orders from offer packages."""
+        self.authenticate(self.customer)
+        response = self.client.post(
+            self.list_url,
+            {"offer_detail_id": self.detail.pk},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(Order.objects.count(), 2)
+
+    def test_business_cannot_create_order(self):
+        """Reject order creation by business users."""
+        self.authenticate(self.business)
+        response = self.client.post(
+            self.list_url,
+            {"offer_detail_id": self.detail.pk},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(Order.objects.count(), 1)
+
+    def test_unauthenticated_user_cannot_create_order(self):
+        """Reject order creation without authentication."""
+        response = self.client.post(
+            self.list_url,
+            {"offer_detail_id": self.detail.pk},
+            format="json",
+        )
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+        self.assertEqual(Order.objects.count(), 1)
+
+    def test_user_without_profile_cannot_create_order(self):
+        """Reject order creation by users without profiles."""
+        user = User.objects.create_user(username="no_profile")
+        Token.objects.create(user=user)
+        self.authenticate(user)
+        response = self.client.post(
+            self.list_url,
+            {"offer_detail_id": self.detail.pk},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_missing_offer_detail_id(self):
+        """Reject requests without an offer package identifier."""
+        self.authenticate(self.customer)
+        response = self.client.post(self.list_url, {}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("offer_detail_id", response.data)
+
+    def test_invalid_offer_detail_id(self):
+        """Reject nonnumeric offer package identifiers."""
+        self.authenticate(self.customer)
+        response = self.client.post(
+            self.list_url,
+            {"offer_detail_id": "invalid"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_negative_offer_detail_id(self):
+        """Reject negative offer package identifiers."""
+        self.authenticate(self.customer)
+        response = self.client.post(
+            self.list_url,
+            {"offer_detail_id": -1},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_zero_offer_detail_id(self):
+        """Reject zero as an offer package identifier."""
+        self.authenticate(self.customer)
+        response = self.client.post(
+            self.list_url,
+            {"offer_detail_id": 0},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_null_offer_detail_id(self):
+        """Reject null offer package identifiers."""
+        self.authenticate(self.customer)
+        response = self.client.post(
+            self.list_url,
+            {"offer_detail_id": None},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_nonexistent_offer_detail_id(self):
+        """Return not found for nonexistent offer packages."""
+        self.authenticate(self.customer)
+        response = self.client.post(
+            self.list_url,
+            {"offer_detail_id": 999999},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(Order.objects.count(), 1)
+
+    def create_order_request(self):
+        """Submit an authenticated order creation request."""
+        self.authenticate(self.customer)
+        return self.client.post(
+            self.list_url,
+            {"offer_detail_id": self.detail.pk},
+            format="json",
+        )
+
+    def test_order_customer_is_authenticated_user(self):
+        """Assign the authenticated customer to the created order."""
+        response = self.create_order_request()
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        order = Order.objects.get(pk=response.data["id"])
+        self.assertEqual(order.customer_user, self.customer)
+
+    def test_order_business_is_offer_owner(self):
+        """Assign the offer owner as the business user."""
+        response = self.create_order_request()
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        order = Order.objects.get(pk=response.data["id"])
+        self.assertEqual(order.business_user, self.business)
+
+    def test_order_initial_status(self):
+        """Ensure newly created orders are initially in progress."""
+        response = self.create_order_request()
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        order = Order.objects.get(pk=response.data["id"])
+        self.assertEqual(order.status, Order.Status.IN_PROGRESS)
+
+    def test_order_copies_package_data(self):
+        """Ensure all package fields are copied into the order."""
+        response = self.create_order_request()
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        order = Order.objects.get(pk=response.data["id"])
+        for field, value in self.get_package_data().items():
+            with self.subTest(field=field):
+                self.assertEqual(getattr(order, field), value)
+
+    def test_order_response_fields(self):
+        """Ensure order creation returns the complete order data."""
+        response = self.create_order_request()
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        expected_fields = {
+            "id",
+            "customer_user",
+            "business_user",
+            "title",
+            "revisions",
+            "delivery_time_in_days",
+            "price",
+            "features",
+            "offer_type",
+            "status",
+            "created_at",
+            "updated_at",
+        }
+        self.assertEqual(set(response.data), expected_fields)
+
+    def test_order_response_price_is_numeric(self):
+        """Ensure the created order price is a JSON number."""
+        response = self.create_order_request()
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        price = response.json()["price"]
+        self.assertIsInstance(price, (int, float))
+        self.assertEqual(price, float(self.detail.price))
+
+    def test_order_survives_package_update(self):
+        """Preserve order data when the original package changes."""
+        response = self.create_order_request()
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        order = Order.objects.get(pk=response.data["id"])
+        self.detail.title = "Updated Package"
+        self.detail.price = Decimal("250.00")
+        self.detail.save()
+        order.refresh_from_db()
+        self.assertEqual(order.title, "Basic Package")
+        self.assertEqual(order.price, Decimal("100.00"))
+
+    def test_order_survives_offer_deletion(self):
+        """Preserve existing orders when their offer is deleted."""
+        response = self.create_order_request()
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        order_id = response.data["id"]
+        self.offer.delete()
+        self.assertTrue(Order.objects.filter(pk=order_id).exists())
+
+    def test_customer_can_order_same_package_multiple_times(self):
+        """Allow customers to purchase the same package repeatedly."""
+        first_response = self.create_order_request()
+        second_response = self.create_order_request()
+        self.assertEqual(first_response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(second_response.status_code, status.HTTP_201_CREATED)
+        self.assertNotEqual(
+            first_response.data["id"],
+            second_response.data["id"],
+        )
+        self.assertEqual(Order.objects.count(), 3)
+
+    def test_customer_cannot_manipulate_order_price(self):
+        """Ignore client-supplied prices during order creation."""
+        self.authenticate(self.customer)
+        response = self.client.post(
+            self.list_url,
+            {"offer_detail_id": self.detail.pk, "price": 1},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        order = Order.objects.get(pk=response.data["id"])
+        self.assertEqual(order.price, self.detail.price)
+
+    def test_customer_cannot_manipulate_order_status(self):
+        """Ignore client-supplied statuses during order creation."""
+        self.authenticate(self.customer)
+        response = self.client.post(
+            self.list_url,
+            {"offer_detail_id": self.detail.pk, "status": "completed"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        order = Order.objects.get(pk=response.data["id"])
+        self.assertEqual(order.status, Order.Status.IN_PROGRESS)
+
+    def test_customer_cannot_manipulate_order_participants(self):
+        """Prevent clients from assigning different order participants."""
+        self.authenticate(self.customer)
+        payload = {
+            "offer_detail_id": self.detail.pk,
+            "customer_user": self.other_customer.pk,
+            "business_user": self.other_business.pk,
+        }
+        response = self.client.post(self.list_url, payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        order = Order.objects.get(pk=response.data["id"])
+        self.assertEqual(order.customer_user, self.customer)
+        self.assertEqual(order.business_user, self.business)
