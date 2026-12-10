@@ -3,6 +3,7 @@
 from decimal import Decimal
 
 from django.contrib.auth.models import User
+from django.db import IntegrityError, transaction
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.authtoken.models import Token
@@ -1032,3 +1033,66 @@ class OfferDetailTests(OfferTestBase):
         self.offer.delete()
         response = self.client.get(self.detail_url)
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class OfferModelTests(OfferTestBase):
+    """Test offer models and database constraints."""
+
+    def test_offer_string_representation(self):
+        """Ensure that offers have a readable string representation."""
+        self.assertEqual(str(self.offer), self.offer.title)
+
+    def test_offer_detail_string_representation(self):
+        """Ensure that packages have a readable string representation."""
+        detail = self.offer.details.get(offer_type="basic")
+        expected = f"{detail.title} ({detail.offer_type})"
+        self.assertEqual(str(detail), expected)
+
+    def test_offer_user_relationship(self):
+        """Ensure that offers are associated with their creator."""
+        self.assertEqual(self.offer.user, self.business)
+        self.assertIn(self.offer, self.business.offers.all())
+
+    def test_offer_detail_relationship(self):
+        """Ensure that packages belong to their associated offer."""
+        detail = self.offer.details.get(offer_type="basic")
+        self.assertEqual(detail.offer, self.offer)
+        self.assertEqual(self.offer.details.count(), 3)
+
+    def test_offer_default_image(self):
+        """Ensure that offers can be created without an image."""
+        self.assertFalse(self.offer.image)
+
+    def test_offer_timestamps(self):
+        """Ensure that offer timestamps are populated automatically."""
+        self.assertIsNotNone(self.offer.created_at)
+        self.assertIsNotNone(self.offer.updated_at)
+        self.assertGreaterEqual(self.offer.updated_at, self.offer.created_at)
+
+    def test_unique_offer_package_type(self):
+        """Prevent duplicate package types within the same offer."""
+        data = self.get_package_data("basic", 150, 5)
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                OfferDetail.objects.create(offer=self.offer, **data)
+        self.assertEqual(self.offer.details.count(), 3)
+
+    def test_same_package_type_for_different_offers(self):
+        """Allow identical package types across different offers."""
+        other = self.create_offer(self.other_business)
+        self.assertTrue(other.details.filter(offer_type="basic").exists())
+        self.assertEqual(OfferDetail.objects.filter(offer_type="basic").count(), 2)
+
+    def test_delete_user_cascades_to_offers(self):
+        """Ensure that deleting a creator removes associated offers."""
+        offer_id = self.offer.pk
+        self.business.delete()
+        self.assertFalse(Offer.objects.filter(pk=offer_id).exists())
+        self.assertFalse(OfferDetail.objects.filter(offer_id=offer_id).exists())
+
+    def test_offer_type_choices(self):
+        """Ensure that all required package types are available."""
+        self.assertEqual(
+            set(OfferDetail.OfferType.values),
+            {"basic", "standard", "premium"},
+        )
