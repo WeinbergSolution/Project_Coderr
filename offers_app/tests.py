@@ -78,3 +78,98 @@ class OfferTestBase(APITestCase):
             "description": "Professional website development",
             "details": self.get_offer_details(),
         }
+
+
+class OfferListTests(OfferTestBase):
+    """Test the public offer list endpoint."""
+
+    def test_public_offer_list(self):
+        """Ensure that unauthenticated users can retrieve offers."""
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+
+    def test_authenticated_offer_list(self):
+        """Ensure that authenticated users can retrieve offers."""
+        self.authenticate(self.customer)
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+
+    def test_paginated_response_fields(self):
+        """Ensure that the response contains all pagination fields."""
+        response = self.client.get(self.list_url)
+        expected = {"count", "next", "previous", "results"}
+        self.assertEqual(set(response.data), expected)
+
+    def test_offer_response_fields(self):
+        """Ensure that offers contain the expected response fields."""
+        response = self.client.get(self.list_url)
+        expected = {
+            "id",
+            "user",
+            "title",
+            "image",
+            "description",
+            "created_at",
+            "updated_at",
+            "details",
+            "min_price",
+            "min_delivery_time",
+            "user_details",
+        }
+        self.assertEqual(set(response.data["results"][0]), expected)
+
+    def test_offer_minimum_price(self):
+        """Ensure that the lowest package price is returned."""
+        response = self.client.get(self.list_url)
+        offer = response.data["results"][0]
+        self.assertEqual(offer["min_price"], Decimal("100.00"))
+
+    def test_offer_minimum_delivery_time(self):
+        """Ensure that the shortest package delivery time is returned."""
+        response = self.client.get(self.list_url)
+        offer = response.data["results"][0]
+        self.assertEqual(offer["min_delivery_time"], 7)
+
+    def test_offer_user_details(self):
+        """Ensure that public creator information is returned."""
+        response = self.client.get(self.list_url)
+        user_details = response.data["results"][0]["user_details"]
+        expected = {
+            "first_name": self.business.first_name,
+            "last_name": self.business.last_name,
+            "username": self.business.username,
+        }
+        self.assertEqual(user_details, expected)
+
+    def test_offer_detail_links(self):
+        """Ensure that all package references contain relative URLs."""
+        response = self.client.get(self.list_url)
+        details = response.data["results"][0]["details"]
+        self.assertEqual(len(details), 3)
+        for detail in details:
+            with self.subTest(detail=detail):
+                self.assertEqual(set(detail), {"id", "url"})
+                self.assertEqual(detail["url"], f"/offerdetails/{detail['id']}/")
+
+    def test_empty_offer_list(self):
+        """Ensure that an empty database returns an empty offer list."""
+        Offer.objects.all().delete()
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 0)
+        self.assertEqual(response.data["results"], [])
+
+    def test_multiple_offers(self):
+        """Ensure that offers from different creators are returned."""
+        self.create_offer(self.other_business, "Logo Design")
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.data["count"], 2)
+        self.assertEqual(len(response.data["results"]), 2)
+
+    def test_default_ordering(self):
+        """Ensure that recently updated offers are returned first."""
+        latest = self.create_offer(self.other_business, "Logo Design")
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.data["results"][0]["id"], latest.pk)
