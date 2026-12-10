@@ -174,3 +174,13 @@ class LoginTests(APITestCase):
         self.user.save()
         response = self.client.post(self.url, self.data)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+class ProfileModelTests(APITestCase):
+    """Test the profile model behavior."""
+
+    def test_string_representation(self):
+        """Ensure that the profile has a readable representation."""
+        user = User.objects.create_user(username="testuser")
+        profile = Profile.objects.create(user=user, type="customer")
+        self.assertEqual(str(profile), "testuser (customer)")
