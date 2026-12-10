@@ -1,7 +1,10 @@
 """Serializers for order endpoints."""
 
+from django.db import transaction
 from rest_framework import serializers
+from rest_framework.exceptions import NotFound
 
+from offers_app.models import OfferDetail
 from orders_app.models import Order
 
 
@@ -34,3 +37,41 @@ class OrderSerializer(serializers.ModelSerializer):
             "updated_at",
         )
         read_only_fields = fields
+
+
+class OrderCreateSerializer(serializers.Serializer):
+    """Validate and create orders from existing offer packages."""
+
+    offer_detail_id = serializers.IntegerField(min_value=1)
+
+    def validate_offer_detail_id(self, value):
+        """Retrieve the requested offer package or return not found."""
+        try:
+            return OfferDetail.objects.select_related("offer").get(pk=value)
+        except OfferDetail.DoesNotExist as exc:
+            raise NotFound("The specified offer package does not exist.") from exc
+
+    @transaction.atomic
+    def create(self, validated_data):
+        """Create an order using the selected package information."""
+        detail = validated_data["offer_detail_id"]
+        return Order.objects.create(
+            customer_user=self.context["request"].user,
+            business_user=detail.offer.user,
+            **self.get_package_data(detail),
+        )
+
+    def get_package_data(self, detail):
+        """Return a snapshot of the selected offer package."""
+        return {
+            "title": detail.title,
+            "revisions": detail.revisions,
+            "delivery_time_in_days": detail.delivery_time_in_days,
+            "price": detail.price,
+            "features": detail.features,
+            "offer_type": detail.offer_type,
+        }
+
+    def to_representation(self, instance):
+        """Return the complete order response after creation."""
+        return OrderSerializer(instance, context=self.context).data
