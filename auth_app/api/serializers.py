@@ -82,3 +82,73 @@ class LoginSerializer(serializers.Serializer):
             raise serializers.ValidationError("Invalid username or password.")
         attrs["user"] = user
         return attrs
+
+
+class ProfileSerializer(serializers.ModelSerializer):
+    """Serialize profile data and associated user information."""
+
+    user = serializers.IntegerField(source="user.id", read_only=True)
+    username = serializers.CharField(
+        source="user.username",
+        read_only=True,
+    )
+    first_name = serializers.CharField(
+        source="user.first_name",
+        required=False,
+        allow_blank=True,
+        max_length=150,
+    )
+    last_name = serializers.CharField(
+        source="user.last_name",
+        required=False,
+        allow_blank=True,
+        max_length=150,
+    )
+    email = serializers.EmailField(
+        source="user.email",
+        required=False,
+    )
+
+    class Meta:
+        """Define the profile serializer fields."""
+
+        model = Profile
+        fields = (
+            "user",
+            "username",
+            "first_name",
+            "last_name",
+            "file",
+            "location",
+            "tel",
+            "description",
+            "working_hours",
+            "type",
+            "email",
+            "created_at",
+        )
+        read_only_fields = ("type", "created_at")
+
+    def validate_email(self, value):
+        """Prevent the use of another user's email address."""
+        users = User.objects.filter(email__iexact=value)
+        users = users.exclude(pk=self.instance.user_id)
+        if users.exists():
+            raise serializers.ValidationError(
+                "This email address is already registered."
+            )
+        return value
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        """Update profile data and associated user information."""
+        user_data = validated_data.pop("user", {})
+        self.update_user(instance.user, user_data)
+        return super().update(instance, validated_data)
+
+    def update_user(self, user, validated_data):
+        """Update the writable fields of the associated user."""
+        for field, value in validated_data.items():
+            setattr(user, field, value)
+        if validated_data:
+            user.save(update_fields=list(validated_data))
