@@ -647,3 +647,191 @@ class OfferRetrieveTests(OfferTestBase):
         response = self.client.get(self.retrieve_url, params)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["id"], self.offer.pk)
+
+
+class OfferUpdateTests(OfferTestBase):
+    """Test partial offer updates and ownership permissions."""
+
+    def setUp(self):
+        """Authenticate the offer owner and prepare package data."""
+        super().setUp()
+        self.authenticate(self.business)
+        self.basic_detail = self.offer.details.get(offer_type="basic")
+
+    def patch_offer(self, payload):
+        """Send a partial update request to the offer endpoint."""
+        return self.client.patch(self.retrieve_url, payload, format="json")
+
+    def test_update_offer_title(self):
+        """Ensure that the offer title can be updated."""
+        response = self.patch_offer({"title": "Updated Website"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.offer.refresh_from_db()
+        self.assertEqual(self.offer.title, "Updated Website")
+
+    def test_update_offer_description(self):
+        """Ensure that the offer description can be updated."""
+        response = self.patch_offer({"description": "New description"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.offer.refresh_from_db()
+        self.assertEqual(self.offer.description, "New description")
+
+    def test_update_preserves_unspecified_fields(self):
+        """Ensure that omitted offer fields remain unchanged."""
+        description = self.offer.description
+        response = self.patch_offer({"title": "Updated Title"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.offer.refresh_from_db()
+        self.assertEqual(self.offer.description, description)
+        self.assertEqual(self.offer.user, self.business)
+        self.assertEqual(self.offer.details.count(), 3)
+
+    def test_update_offer_package(self):
+        """Ensure that an individual package can be updated."""
+        detail = self.get_package_data("basic", 150, 5)
+        response = self.patch_offer({"details": [detail]})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.basic_detail.refresh_from_db()
+        self.assertEqual(self.basic_detail.price, Decimal("150.00"))
+        self.assertEqual(self.basic_detail.delivery_time_in_days, 5)
+
+    def test_partial_package_update(self):
+        """Ensure that individual package fields can be updated."""
+        detail = {"offer_type": "basic", "price": 175}
+        response = self.patch_offer({"details": [detail]})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.basic_detail.refresh_from_db()
+        self.assertEqual(self.basic_detail.price, Decimal("175.00"))
+        self.assertEqual(self.basic_detail.delivery_time_in_days, 7)
+
+    def test_update_preserves_package_ids(self):
+        """Ensure that updating packages preserves their identities."""
+        expected = set(self.offer.details.values_list("id", flat=True))
+        detail = self.get_package_data("basic", 150, 5)
+        response = self.patch_offer({"details": [detail]})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        actual = set(self.offer.details.values_list("id", flat=True))
+        self.assertEqual(actual, expected)
+
+    def test_update_preserves_other_packages(self):
+        """Ensure that unspecified packages remain unchanged."""
+        detail = {"offer_type": "basic", "price": 150}
+        response = self.patch_offer({"details": [detail]})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        standard = self.offer.details.get(offer_type="standard")
+        premium = self.offer.details.get(offer_type="premium")
+        self.assertEqual(standard.price, Decimal("200.00"))
+        self.assertEqual(premium.price, Decimal("350.00"))
+
+    def test_update_response_fields(self):
+        """Ensure that the update response contains expected fields."""
+        response = self.patch_offer({"title": "Updated Title"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        expected = {"id", "title", "image", "description", "details"}
+        self.assertEqual(set(response.data), expected)
+        self.assertEqual(len(response.data["details"]), 3)
+
+    def test_update_response_contains_updated_package(self):
+        """Ensure that the response contains updated package values."""
+        detail = {"offer_type": "basic", "price": 150}
+        response = self.patch_offer({"details": [detail]})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        packages = {item["offer_type"]: item for item in response.data["details"]}
+        self.assertEqual(packages["basic"]["price"], Decimal("150.00"))
+
+    def test_update_recalculates_minimum_price(self):
+        """Ensure that retrieval returns the updated minimum price."""
+        detail = {"offer_type": "basic", "price": 150}
+        response = self.patch_offer({"details": [detail]})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        response = self.client.get(self.retrieve_url)
+        self.assertEqual(response.data["min_price"], Decimal("150.00"))
+
+    def test_update_offer_unauthenticated(self):
+        """Reject offer updates by unauthenticated users."""
+        self.client.credentials()
+        response = self.patch_offer({"title": "Unauthorized Update"})
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_update_offer_as_customer(self):
+        """Reject offer updates by customer users."""
+        self.authenticate(self.customer)
+        response = self.patch_offer({"title": "Unauthorized Update"})
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_update_offer_as_other_business(self):
+        """Reject offer updates by another business user."""
+        self.authenticate(self.other_business)
+        response = self.patch_offer({"title": "Unauthorized Update"})
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.offer.refresh_from_db()
+        self.assertEqual(self.offer.title, "Website Design")
+
+    def test_update_nonexistent_offer(self):
+        """Return a not found response for nonexistent offers."""
+        self.retrieve_url = reverse("offer-retrieve", args=[99999])
+        response = self.patch_offer({"title": "Updated Title"})
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_update_offer_empty_title(self):
+        """Reject updates containing an empty offer title."""
+        response = self.patch_offer({"title": ""})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("title", response.data)
+
+    def test_update_package_missing_type(self):
+        """Reject package updates without an identifying offer type."""
+        response = self.patch_offer({"details": [{"price": 150}]})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("details", response.data)
+
+    def test_update_duplicate_package_types(self):
+        """Reject updates containing duplicate package types."""
+        details = [
+            {"offer_type": "basic", "price": 150},
+            {"offer_type": "basic", "price": 200},
+        ]
+        response = self.patch_offer({"details": details})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_update_package_invalid_type(self):
+        """Reject updates containing unsupported package types."""
+        detail = {"offer_type": "invalid", "price": 150}
+        response = self.patch_offer({"details": [detail]})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_update_package_negative_price(self):
+        """Reject package updates containing negative prices."""
+        detail = {"offer_type": "basic", "price": -100}
+        response = self.patch_offer({"details": [detail]})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_update_nonexistent_package(self):
+        """Reject updates targeting a missing offer package."""
+        self.basic_detail.delete()
+        detail = {"offer_type": "basic", "price": 150}
+        response = self.patch_offer({"details": [detail]})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(self.offer.details.count(), 2)
+
+    def test_update_transaction_rollback(self):
+        """Ensure that failed package updates roll back all changes."""
+        self.offer.details.filter(offer_type="premium").delete()
+        details = [
+            {"offer_type": "basic", "price": 150},
+            {"offer_type": "premium", "price": 500},
+        ]
+        payload = {"title": "Updated Title", "details": details}
+        response = self.patch_offer(payload)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.offer.refresh_from_db()
+        self.basic_detail.refresh_from_db()
+        self.assertEqual(self.offer.title, "Website Design")
+        self.assertEqual(self.basic_detail.price, Decimal("100.00"))
+
+    def test_put_method_not_allowed(self):
+        """Ensure that full offer replacement is not supported."""
+        response = self.client.put(
+            self.retrieve_url, self.get_offer_data(), format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
