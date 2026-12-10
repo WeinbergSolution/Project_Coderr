@@ -295,3 +295,88 @@ class OfferFilterTests(OfferTestBase):
             with self.subTest(value=value):
                 response = self.client.get(self.list_url, {"max_delivery_time": value})
                 self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+class OfferPaginationTests(OfferTestBase):
+    """Test offer pagination and page size validation."""
+
+    def setUp(self):
+        """Create enough offers to test multiple result pages."""
+        super().setUp()
+        for index in range(7):
+            self.create_offer(self.business, f"Test Offer {index}")
+
+    def test_default_page_size(self):
+        """Ensure that six offers are returned by default."""
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 8)
+        self.assertEqual(len(response.data["results"]), 6)
+
+    def test_custom_page_size(self):
+        """Ensure that a custom page size is supported."""
+        response = self.client.get(self.list_url, {"page_size": 3})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 8)
+        self.assertEqual(len(response.data["results"]), 3)
+
+    def test_first_page_navigation(self):
+        """Ensure that the first page contains a next page link."""
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsNotNone(response.data["next"])
+        self.assertIsNone(response.data["previous"])
+
+    def test_last_page_navigation(self):
+        """Ensure that the last page contains a previous page link."""
+        response = self.client.get(self.list_url, {"page": 2})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data["results"]), 2)
+        self.assertIsNone(response.data["next"])
+        self.assertIsNotNone(response.data["previous"])
+
+    def test_pages_contain_different_offers(self):
+        """Ensure that consecutive pages contain distinct offers."""
+        first = self.client.get(self.list_url)
+        second = self.client.get(self.list_url, {"page": 2})
+        first_ids = {offer["id"] for offer in first.data["results"]}
+        second_ids = {offer["id"] for offer in second.data["results"]}
+        self.assertTrue(first_ids.isdisjoint(second_ids))
+        self.assertEqual(len(first_ids | second_ids), 8)
+
+    def test_minimum_page_size(self):
+        """Ensure that a page size of one is accepted."""
+        response = self.client.get(self.list_url, {"page_size": 1})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data["results"]), 1)
+
+    def test_maximum_page_size(self):
+        """Ensure that the maximum allowed page size is accepted."""
+        response = self.client.get(self.list_url, {"page_size": 100})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data["results"]), 8)
+        self.assertIsNone(response.data["next"])
+
+    def test_invalid_page_size(self):
+        """Reject invalid or unsupported page size values."""
+        for value in ("abc", "2.5", "0", "-1", "101", ""):
+            with self.subTest(value=value):
+                response = self.client.get(self.list_url, {"page_size": value})
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn("page_size", response.data)
+
+    def test_invalid_page_number(self):
+        """Reject invalid or nonexistent page numbers."""
+        for value in ("abc", "0", "-1", "99999"):
+            with self.subTest(value=value):
+                response = self.client.get(self.list_url, {"page": value})
+                self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_pagination_preserves_query_parameters(self):
+        """Ensure that pagination links preserve query parameters."""
+        params = {"page_size": 2, "search": "Test"}
+        response = self.client.get(self.list_url, params)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 7)
+        self.assertIn("page_size=2", response.data["next"])
+        self.assertIn("search=Test", response.data["next"])
