@@ -1004,3 +1004,113 @@ class CompletedOrderCountTests(OrderTestBase):
             response.status_code,
             status.HTTP_405_METHOD_NOT_ALLOWED,
         )
+
+
+class OrderModelTests(OrderTestBase):
+    """Test order model defaults, relationships and persistence."""
+
+    def test_order_string_representation(self):
+        """Ensure orders have a readable string representation."""
+        self.assertEqual(
+            str(self.order),
+            "Basic Package (in_progress)",
+        )
+
+    def test_order_default_status(self):
+        """Ensure new orders have the default in-progress status."""
+        order = Order.objects.create(
+            customer_user=self.customer,
+            business_user=self.business,
+            **self.get_package_data(),
+        )
+        self.assertEqual(order.status, Order.Status.IN_PROGRESS)
+
+    def test_order_default_features(self):
+        """Ensure orders have an empty feature list by default."""
+        package_data = self.get_package_data()
+        package_data.pop("features")
+        order = Order.objects.create(
+            customer_user=self.customer,
+            business_user=self.business,
+            **package_data,
+        )
+        self.assertEqual(order.features, [])
+
+    def test_order_customer_relationship(self):
+        """Ensure orders reference the correct customer."""
+        self.assertEqual(self.order.customer_user, self.customer)
+        self.assertEqual(
+            self.order.customer_user_id,
+            self.customer.pk,
+        )
+
+    def test_order_business_relationship(self):
+        """Ensure orders reference the correct business user."""
+        self.assertEqual(self.order.business_user, self.business)
+        self.assertEqual(
+            self.order.business_user_id,
+            self.business.pk,
+        )
+
+    def test_customer_reverse_relationship(self):
+        """Ensure customers can access their associated orders."""
+        self.assertIn(
+            self.order,
+            self.customer.customer_orders.all(),
+        )
+
+    def test_business_reverse_relationship(self):
+        """Ensure businesses can access their assigned orders."""
+        self.assertIn(
+            self.order,
+            self.business.business_orders.all(),
+        )
+
+    def test_order_deleted_when_customer_is_deleted(self):
+        """Ensure customer deletion cascades to associated orders."""
+        order_id = self.order.pk
+        self.customer.delete()
+        self.assertFalse(Order.objects.filter(pk=order_id).exists())
+
+    def test_order_deleted_when_business_is_deleted(self):
+        """Ensure business deletion cascades to assigned orders."""
+        order_id = self.order.pk
+        self.business.delete()
+        self.assertFalse(Order.objects.filter(pk=order_id).exists())
+
+    def test_order_survives_offer_detail_deletion(self):
+        """Ensure orders remain independent of deleted packages."""
+        order_id = self.order.pk
+        self.detail.delete()
+        self.assertTrue(Order.objects.filter(pk=order_id).exists())
+
+    def test_order_status_choices(self):
+        """Ensure all required order status choices are defined."""
+        self.assertEqual(
+            set(Order.Status.values),
+            {"in_progress", "completed", "cancelled"},
+        )
+
+    def test_order_offer_type_choices(self):
+        """Ensure order package types match offer package types."""
+        field = Order._meta.get_field("offer_type")
+        self.assertEqual(
+            list(field.choices),
+            list(OfferDetail.OfferType.choices),
+        )
+
+    def test_order_price_preserves_decimal_precision(self):
+        """Ensure order prices retain their decimal precision."""
+        self.order.price = Decimal("149.99")
+        self.order.save()
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.price, Decimal("149.99"))
+
+    def test_order_timestamps_are_created_automatically(self):
+        """Ensure order timestamps are generated automatically."""
+        self.assertIsNotNone(self.order.created_at)
+        self.assertIsNotNone(self.order.updated_at)
+        self.assertGreaterEqual(
+            self.order.updated_at,
+            self.order.created_at,
+        )
