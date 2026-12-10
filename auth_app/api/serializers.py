@@ -152,3 +152,24 @@ class ProfileSerializer(serializers.ModelSerializer):
             setattr(user, field, value)
         if validated_data:
             user.save(update_fields=list(validated_data))
+
+
+class BusinessProfileSerializer(ProfileSerializer):
+    """Serialize public information about business profiles."""
+
+    class Meta(ProfileSerializer.Meta):
+        """Define the business profile response fields."""
+
+        fields = (
+            "user",
+            "username",
+            "first_name",
+            "last_name",
+            "file",
+            "location",
+            "tel",
+            "description",
+            "working_hours",
+            "type",
+        )
+        read_only_fields = fields
