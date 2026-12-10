@@ -380,3 +380,169 @@ class OfferPaginationTests(OfferTestBase):
         self.assertEqual(response.data["count"], 7)
         self.assertIn("page_size=2", response.data["next"])
         self.assertIn("search=Test", response.data["next"])
+
+
+class OfferCreateTests(OfferTestBase):
+    """Test offer creation and nested package validation."""
+
+    def setUp(self):
+        """Authenticate the business user and prepare valid data."""
+        super().setUp()
+        self.authenticate(self.business)
+        self.payload = self.get_offer_data()
+
+    def test_create_offer(self):
+        """Ensure that business users can create offers."""
+        response = self.client.post(self.list_url, self.payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(Offer.objects.count(), 2)
+
+    def test_create_offer_owner(self):
+        """Ensure that the authenticated user becomes the owner."""
+        response = self.client.post(self.list_url, self.payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        offer = Offer.objects.get(pk=response.data["id"])
+        self.assertEqual(offer.user, self.business)
+
+    def test_create_offer_packages(self):
+        """Ensure that all three offer packages are created."""
+        response = self.client.post(self.list_url, self.payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        offer = Offer.objects.get(pk=response.data["id"])
+        self.assertEqual(offer.details.count(), 3)
+        self.assertEqual(
+            set(offer.details.values_list("offer_type", flat=True)),
+            {"basic", "standard", "premium"},
+        )
+
+    def test_create_offer_response_fields(self):
+        """Ensure that the creation response contains expected fields."""
+        response = self.client.post(self.list_url, self.payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        expected = {"id", "title", "image", "description", "details"}
+        self.assertEqual(set(response.data), expected)
+
+    def test_create_offer_detail_response_fields(self):
+        """Ensure that created packages contain all required fields."""
+        response = self.client.post(self.list_url, self.payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        expected = {
+            "id",
+            "title",
+            "revisions",
+            "delivery_time_in_days",
+            "price",
+            "features",
+            "offer_type",
+        }
+        for detail in response.data["details"]:
+            self.assertEqual(set(detail), expected)
+
+    def test_create_offer_package_values(self):
+        """Ensure that package values are stored correctly."""
+        response = self.client.post(self.list_url, self.payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        detail = OfferDetail.objects.get(
+            offer_id=response.data["id"], offer_type="basic"
+        )
+        self.assertEqual(detail.price, Decimal("100.00"))
+        self.assertEqual(detail.delivery_time_in_days, 7)
+        self.assertEqual(detail.revisions, 3)
+        self.assertEqual(detail.features, self.payload["details"][0]["features"])
+
+    def test_create_offer_unauthenticated(self):
+        """Reject offer creation by unauthenticated users."""
+        self.client.credentials()
+        response = self.client.post(self.list_url, self.payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(Offer.objects.count(), 1)
+
+    def test_create_offer_as_customer(self):
+        """Reject offer creation by customer users."""
+        self.authenticate(self.customer)
+        response = self.client.post(self.list_url, self.payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(Offer.objects.count(), 1)
+
+    def test_create_offer_without_profile(self):
+        """Reject offer creation by users without a profile."""
+        user = User.objects.create_user(username="no_profile")
+        Token.objects.create(user=user)
+        self.authenticate(user)
+        response = self.client.post(self.list_url, self.payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(Offer.objects.count(), 1)
+
+    def test_create_offer_missing_title(self):
+        """Reject offers without a required title."""
+        self.payload.pop("title")
+        response = self.client.post(self.list_url, self.payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("title", response.data)
+
+    def test_create_offer_missing_description(self):
+        """Reject offers without a required description."""
+        self.payload.pop("description")
+        response = self.client.post(self.list_url, self.payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("description", response.data)
+
+    def test_create_offer_missing_details(self):
+        """Reject offers without package data."""
+        self.payload.pop("details")
+        response = self.client.post(self.list_url, self.payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("details", response.data)
+
+    def test_create_offer_empty_details(self):
+        """Reject offers containing no packages."""
+        self.payload["details"] = []
+        response = self.client.post(self.list_url, self.payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("details", response.data)
+
+    def test_create_offer_incomplete_packages(self):
+        """Reject offers missing a required package type."""
+        self.payload["details"].pop()
+        response = self.client.post(self.list_url, self.payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("details", response.data)
+
+    def test_create_offer_duplicate_package_types(self):
+        """Reject offers containing duplicate package types."""
+        self.payload["details"][1]["offer_type"] = "basic"
+        response = self.client.post(self.list_url, self.payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("details", response.data)
+
+    def test_create_offer_invalid_package_type(self):
+        """Reject packages containing an unsupported offer type."""
+        self.payload["details"][0]["offer_type"] = "invalid"
+        response = self.client.post(self.list_url, self.payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_create_offer_negative_price(self):
+        """Reject packages containing negative prices."""
+        self.payload["details"][0]["price"] = -100
+        response = self.client.post(self.list_url, self.payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_create_offer_negative_delivery_time(self):
+        """Reject packages containing negative delivery times."""
+        self.payload["details"][0]["delivery_time_in_days"] = -1
+        response = self.client.post(self.list_url, self.payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_create_offer_invalid_features(self):
+        """Reject packages containing invalid feature data."""
+        self.payload["details"][0]["features"] = "Invalid features"
+        response = self.client.post(self.list_url, self.payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_invalid_offer_creates_no_records(self):
+        """Ensure that invalid offers do not create database records."""
+        self.payload["details"][2]["price"] = -100
+        response = self.client.post(self.list_url, self.payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(Offer.objects.count(), 1)
+        self.assertEqual(OfferDetail.objects.count(), 3)
