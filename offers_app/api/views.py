@@ -5,7 +5,7 @@ from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import filters, generics
 from rest_framework.permissions import IsAuthenticated
 
-from offers_app.models import Offer
+from offers_app.models import Offer, OfferDetail
 
 from .filters import OfferFilter
 from .pagination import OfferPagination
@@ -14,6 +14,7 @@ from .permissions import (
     IsOfferOwnerOrReadOnly,
 )
 from .serializers import (
+    OfferDetailSerializer,
     OfferListSerializer,
     OfferRetrieveSerializer,
     OfferWriteSerializer,
@@ -81,3 +82,12 @@ class OfferRetrieveUpdateDestroyView(generics.RetrieveUpdateDestroyAPIView):
         if self.request.method == "PATCH":
             return OfferWriteSerializer
         return OfferRetrieveSerializer
+
+
+class OfferDetailView(generics.RetrieveAPIView):
+    """Retrieve an individual offer package."""
+
+    queryset = OfferDetail.objects.all()
+    serializer_class = OfferDetailSerializer
+    permission_classes = [IsAuthenticated]
+    filter_backends = []
