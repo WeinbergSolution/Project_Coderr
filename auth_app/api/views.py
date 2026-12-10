@@ -4,10 +4,17 @@ from django.db import transaction
 
 from rest_framework import generics, status
 from rest_framework.authtoken.models import Token
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
-from .serializers import LoginSerializer, RegistrationSerializer
+from auth_app.models import Profile
+
+from .permissions import IsProfileOwnerOrReadOnly
+from .serializers import (
+    LoginSerializer,
+    ProfileSerializer,
+    RegistrationSerializer,
+)
 
 
 def get_auth_response_data(user, token):
@@ -57,3 +64,14 @@ class LoginView(generics.GenericAPIView):
             get_auth_response_data(user, token),
             status=status.HTTP_200_OK,
         )
+
+
+class ProfileDetailView(generics.RetrieveUpdateAPIView):
+    """Retrieve a profile or update it as its owner."""
+
+    queryset = Profile.objects.select_related("user")
+    serializer_class = ProfileSerializer
+    permission_classes = [IsAuthenticated, IsProfileOwnerOrReadOnly]
+    lookup_field = "user_id"
+    lookup_url_kwarg = "pk"
+    http_method_names = ["get", "patch", "head", "options"]
