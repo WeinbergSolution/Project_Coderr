@@ -173,3 +173,125 @@ class OfferListTests(OfferTestBase):
         latest = self.create_offer(self.other_business, "Logo Design")
         response = self.client.get(self.list_url)
         self.assertEqual(response.data["results"][0]["id"], latest.pk)
+
+
+class OfferFilterTests(OfferTestBase):
+    """Test offer filtering, searching and ordering."""
+
+    def setUp(self):
+        """Create additional offers with different package values."""
+        super().setUp()
+        self.other_offer = self.create_offer(self.other_business, "Logo Design")
+        self.other_offer.details.update(
+            price=Decimal("50.00"),
+            delivery_time_in_days=3,
+        )
+        self.other_offer.description = "Professional logo creation"
+        self.other_offer.save()
+
+    def test_filter_by_creator(self):
+        """Ensure that offers can be filtered by their creator."""
+        response = self.client.get(self.list_url, {"creator_id": self.business.pk})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(response.data["results"][0]["id"], self.offer.pk)
+
+    def test_filter_by_minimum_price(self):
+        """Ensure that offers below the minimum price are excluded."""
+        response = self.client.get(self.list_url, {"min_price": 100})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(response.data["results"][0]["id"], self.offer.pk)
+
+    def test_filter_by_maximum_delivery_time(self):
+        """Ensure that offers exceeding the delivery time are excluded."""
+        response = self.client.get(self.list_url, {"max_delivery_time": 3})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(response.data["results"][0]["id"], self.other_offer.pk)
+
+    def test_combined_filters(self):
+        """Ensure that multiple offer filters can be combined."""
+        params = {
+            "creator_id": self.business.pk,
+            "min_price": 100,
+            "max_delivery_time": 7,
+        }
+        response = self.client.get(self.list_url, params)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(response.data["results"][0]["id"], self.offer.pk)
+
+    def test_filter_without_matches(self):
+        """Ensure that unmatched filters return an empty result."""
+        response = self.client.get(self.list_url, {"min_price": 1000})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 0)
+        self.assertEqual(response.data["results"], [])
+
+    def test_search_by_title(self):
+        """Ensure that offers can be searched by title."""
+        response = self.client.get(self.list_url, {"search": "Website"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(response.data["results"][0]["id"], self.offer.pk)
+
+    def test_search_by_description(self):
+        """Ensure that offers can be searched by description."""
+        response = self.client.get(self.list_url, {"search": "logo creation"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(response.data["results"][0]["id"], self.other_offer.pk)
+
+    def test_case_insensitive_search(self):
+        """Ensure that offer searches are case insensitive."""
+        response = self.client.get(self.list_url, {"search": "WEBSITE"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+
+    def test_order_by_price_ascending(self):
+        """Ensure that offers can be ordered by ascending price."""
+        response = self.client.get(self.list_url, {"ordering": "min_price"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        prices = [offer["min_price"] for offer in response.data["results"]]
+        self.assertEqual(prices, [Decimal("50"), Decimal("100")])
+
+    def test_order_by_price_descending(self):
+        """Ensure that offers can be ordered by descending price."""
+        response = self.client.get(self.list_url, {"ordering": "-min_price"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        prices = [offer["min_price"] for offer in response.data["results"]]
+        self.assertEqual(prices, [Decimal("100"), Decimal("50")])
+
+    def test_order_by_updated_at_ascending(self):
+        """Ensure that older offers can be returned first."""
+        response = self.client.get(self.list_url, {"ordering": "updated_at"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["results"][0]["id"], self.offer.pk)
+
+    def test_order_by_updated_at_descending(self):
+        """Ensure that recently updated offers can be returned first."""
+        response = self.client.get(self.list_url, {"ordering": "-updated_at"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["results"][0]["id"], self.other_offer.pk)
+
+    def test_invalid_creator_id(self):
+        """Reject invalid creator ID filter values."""
+        for value in ("abc", "1.5", "-1", "0"):
+            with self.subTest(value=value):
+                response = self.client.get(self.list_url, {"creator_id": value})
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_invalid_minimum_price(self):
+        """Reject invalid minimum price filter values."""
+        for value in ("abc", "-1"):
+            with self.subTest(value=value):
+                response = self.client.get(self.list_url, {"min_price": value})
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_invalid_maximum_delivery_time(self):
+        """Reject invalid maximum delivery time filter values."""
+        for value in ("abc", "2.5", "-1"):
+            with self.subTest(value=value):
+                response = self.client.get(self.list_url, {"max_delivery_time": value})
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
