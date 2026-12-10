@@ -173,3 +173,26 @@ class BusinessProfileSerializer(ProfileSerializer):
             "type",
         )
         read_only_fields = fields
+
+
+class CustomerProfileSerializer(ProfileSerializer):
+    """Serialize public information about customer profiles."""
+
+    uploaded_at = serializers.DateTimeField(
+        source="created_at",
+        read_only=True,
+    )
+
+    class Meta(ProfileSerializer.Meta):
+        """Define the customer profile response fields."""
+
+        fields = (
+            "user",
+            "username",
+            "first_name",
+            "last_name",
+            "file",
+            "uploaded_at",
+            "type",
+        )
+        read_only_fields = fields
