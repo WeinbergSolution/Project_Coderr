@@ -75,3 +75,33 @@ class OrderCreateSerializer(serializers.Serializer):
     def to_representation(self, instance):
         """Return the complete order response after creation."""
         return OrderSerializer(instance, context=self.context).data
+
+
+class OrderUpdateSerializer(serializers.ModelSerializer):
+    """Validate and update the status of an existing order."""
+
+    status = serializers.ChoiceField(choices=Order.Status.choices)
+
+    class Meta:
+        """Define the writable order status field."""
+
+        model = Order
+        fields = ("status",)
+
+    def validate(self, attrs):
+        """Reject unauthorized fields and missing status values."""
+        invalid_fields = set(self.initial_data) - {"status"}
+        if invalid_fields:
+            raise serializers.ValidationError(
+                {
+                    field: "This field cannot be modified."
+                    for field in sorted(invalid_fields)
+                }
+            )
+        if "status" not in attrs:
+            raise serializers.ValidationError({"status": "This field is required."})
+        return attrs
+
+    def to_representation(self, instance):
+        """Return the complete order response after updating."""
+        return OrderSerializer(instance, context=self.context).data
