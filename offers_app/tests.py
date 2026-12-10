@@ -546,3 +546,104 @@ class OfferCreateTests(OfferTestBase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(Offer.objects.count(), 1)
         self.assertEqual(OfferDetail.objects.count(), 3)
+
+
+class OfferRetrieveTests(OfferTestBase):
+    """Test the retrieval of individual offers."""
+
+    def setUp(self):
+        """Authenticate the customer for offer retrieval."""
+        super().setUp()
+        self.authenticate(self.customer)
+
+    def test_retrieve_offer(self):
+        """Ensure that authenticated users can retrieve an offer."""
+        response = self.client.get(self.retrieve_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["id"], self.offer.pk)
+        self.assertEqual(response.data["title"], self.offer.title)
+
+    def test_retrieve_offer_as_owner(self):
+        """Ensure that owners can retrieve their own offers."""
+        self.authenticate(self.business)
+        response = self.client.get(self.retrieve_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_retrieve_offer_as_other_business(self):
+        """Ensure that business users can retrieve other offers."""
+        self.authenticate(self.other_business)
+        response = self.client.get(self.retrieve_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_retrieve_offer_unauthenticated(self):
+        """Reject offer retrieval by unauthenticated users."""
+        self.client.credentials()
+        response = self.client.get(self.retrieve_url)
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_retrieve_nonexistent_offer(self):
+        """Return a not found response for nonexistent offers."""
+        url = reverse("offer-retrieve", args=[99999])
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_retrieve_offer_response_fields(self):
+        """Ensure that the response contains all required fields."""
+        response = self.client.get(self.retrieve_url)
+        expected = {
+            "id",
+            "user",
+            "title",
+            "image",
+            "description",
+            "created_at",
+            "updated_at",
+            "details",
+            "min_price",
+            "min_delivery_time",
+        }
+        self.assertEqual(set(response.data), expected)
+
+    def test_retrieve_offer_owner_id(self):
+        """Ensure that the correct offer owner ID is returned."""
+        response = self.client.get(self.retrieve_url)
+        self.assertEqual(response.data["user"], self.business.pk)
+
+    def test_retrieve_offer_minimum_price(self):
+        """Ensure that the lowest package price is returned."""
+        response = self.client.get(self.retrieve_url)
+        self.assertEqual(response.data["min_price"], Decimal("100.00"))
+
+    def test_retrieve_offer_minimum_delivery_time(self):
+        """Ensure that the shortest delivery time is returned."""
+        response = self.client.get(self.retrieve_url)
+        self.assertEqual(response.data["min_delivery_time"], 7)
+
+    def test_retrieve_offer_absolute_detail_urls(self):
+        """Ensure that package references contain absolute URLs."""
+        response = self.client.get(self.retrieve_url)
+        details = response.data["details"]
+        self.assertEqual(len(details), 3)
+        for detail in details:
+            path = reverse("offer-detail", args=[detail["id"]])
+            self.assertEqual(set(detail), {"id", "url"})
+            self.assertEqual(detail["url"], f"http://testserver{path}")
+
+    def test_retrieve_offer_detail_ids(self):
+        """Ensure that all associated package IDs are returned."""
+        response = self.client.get(self.retrieve_url)
+        expected = set(self.offer.details.values_list("id", flat=True))
+        actual = {detail["id"] for detail in response.data["details"]}
+        self.assertEqual(actual, expected)
+
+    def test_retrieve_offer_without_image(self):
+        """Ensure that offers without images return a null value."""
+        response = self.client.get(self.retrieve_url)
+        self.assertIsNone(response.data["image"])
+
+    def test_retrieve_offer_ignores_list_filters(self):
+        """Ensure that list filters do not affect offer retrieval."""
+        params = {"min_price": 99999, "search": "nonexistent"}
+        response = self.client.get(self.retrieve_url, params)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["id"], self.offer.pk)
