@@ -1,8 +1,8 @@
 """Serializers for offers and offer details."""
 
 from django.contrib.auth.models import User
-
 from rest_framework import serializers
+from rest_framework.reverse import reverse
 
 from offers_app.models import Offer, OfferDetail
 
@@ -97,5 +97,43 @@ class OfferListSerializer(serializers.ModelSerializer):
             "min_price",
             "min_delivery_time",
             "user_details",
+        )
+        read_only_fields = fields
+
+
+class OfferDetailAbsoluteLinkSerializer(OfferDetailLinkSerializer):
+    """Serialize absolute URLs for individual offer packages."""
+
+    def get_url(self, obj):
+        """Return the absolute URL of an offer package."""
+        return reverse(
+            "offer-detail",
+            kwargs={"pk": obj.pk},
+            request=self.context.get("request"),
+        )
+
+
+class OfferRetrieveSerializer(OfferListSerializer):
+    """Serialize an individual offer with absolute package URLs."""
+
+    details = OfferDetailAbsoluteLinkSerializer(
+        many=True,
+        read_only=True,
+    )
+
+    class Meta(OfferListSerializer.Meta):
+        """Define the individual offer response fields."""
+
+        fields = (
+            "id",
+            "user",
+            "title",
+            "image",
+            "description",
+            "created_at",
+            "updated_at",
+            "details",
+            "min_price",
+            "min_delivery_time",
         )
         read_only_fields = fields
