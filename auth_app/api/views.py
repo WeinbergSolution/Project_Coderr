@@ -12,6 +12,7 @@ from auth_app.models import Profile
 from .permissions import IsProfileOwnerOrReadOnly
 from .serializers import (
     BusinessProfileSerializer,
+    CustomerProfileSerializer,
     LoginSerializer,
     ProfileSerializer,
     RegistrationSerializer,
@@ -85,5 +86,16 @@ class BusinessProfileListView(generics.ListAPIView):
         type=Profile.ProfileType.BUSINESS,
     ).select_related("user")
     serializer_class = BusinessProfileSerializer
+    permission_classes = [IsAuthenticated]
+    pagination_class = None
+
+
+class CustomerProfileListView(generics.ListAPIView):
+    """List all customer profiles for authenticated users."""
+
+    queryset = Profile.objects.filter(
+        type=Profile.ProfileType.CUSTOMER,
+    ).select_related("user")
+    serializer_class = CustomerProfileSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = None
