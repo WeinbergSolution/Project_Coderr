@@ -7,7 +7,17 @@ from rest_framework.authtoken.models import Token
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
-from .serializers import RegistrationSerializer
+from .serializers import LoginSerializer, RegistrationSerializer
+
+
+def get_auth_response_data(user, token):
+    """Build the authentication response data."""
+    return {
+        "token": token.key,
+        "username": user.username,
+        "email": user.email,
+        "user_id": user.pk,
+    }
 
 
 class RegistrationView(generics.CreateAPIView):
@@ -25,15 +35,25 @@ class RegistrationView(generics.CreateAPIView):
         user = serializer.save()
         token = Token.objects.create(user=user)
         return Response(
-            self.get_response_data(user, token),
+            get_auth_response_data(user, token),
             status=status.HTTP_201_CREATED,
         )
 
-    def get_response_data(self, user, token):
-        """Build the authentication response data."""
-        return {
-            "token": token.key,
-            "username": user.username,
-            "email": user.email,
-            "user_id": user.pk,
-        }
+
+class LoginView(generics.GenericAPIView):
+    """Authenticate a user and return an authentication token."""
+
+    serializer_class = LoginSerializer
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def post(self, request, *args, **kwargs):
+        """Validate credentials and return the authentication response."""
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = serializer.validated_data["user"]
+        token, _ = Token.objects.get_or_create(user=user)
+        return Response(
+            get_auth_response_data(user, token),
+            status=status.HTTP_200_OK,
+        )
