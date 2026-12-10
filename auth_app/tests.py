@@ -184,3 +184,238 @@ class ProfileModelTests(APITestCase):
         user = User.objects.create_user(username="testuser")
         profile = Profile.objects.create(user=user, type="customer")
         self.assertEqual(str(profile), "testuser (customer)")
+
+
+class ProfileDetailTests(APITestCase):
+    """Test profile retrieval, updates and access permissions."""
+
+    def setUp(self):
+        """Create profile owners and authenticate the requesting user."""
+        self.user = User.objects.create_user(username="customer")
+        self.profile = Profile.objects.create(user=self.user, type="customer")
+        self.other_user = User.objects.create_user(username="business")
+        self.other_profile = Profile.objects.create(
+            user=self.other_user, type="business"
+        )
+        self.token = Token.objects.create(user=self.user)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {self.token.key}")
+        self.url = reverse("profile-detail", args=[self.user.pk])
+
+    def test_retrieve_own_profile(self):
+        """Ensure that users can retrieve their own profiles."""
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["user"], self.user.pk)
+        self.assertEqual(response.data["username"], self.user.username)
+        self.assertEqual(response.data["type"], "customer")
+
+    def test_retrieve_other_profile(self):
+        """Ensure that users can retrieve other profiles."""
+        url = reverse("profile-detail", args=[self.other_user.pk])
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["type"], "business")
+
+    def test_empty_profile_fields(self):
+        """Ensure that empty text fields are returned as empty strings."""
+        response = self.client.get(self.url)
+        fields = (
+            "first_name",
+            "last_name",
+            "location",
+            "tel",
+            "description",
+            "working_hours",
+        )
+        for field in fields:
+            with self.subTest(field=field):
+                self.assertEqual(response.data[field], "")
+
+    def test_retrieve_without_authentication(self):
+        """Reject profile retrieval without authentication."""
+        self.client.credentials()
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_retrieve_nonexistent_profile(self):
+        """Return not found for a nonexistent profile."""
+        response = self.client.get(reverse("profile-detail", args=[99999]))
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_lookup_uses_user_id(self):
+        """Ensure that profiles are retrieved by their user ID."""
+        User.objects.create_user(username="without_profile")
+        user = User.objects.create_user(username="additional_user")
+        profile = Profile.objects.create(user=user, type="customer")
+        self.assertNotEqual(profile.pk, user.pk)
+        response = self.client.get(reverse("profile-detail", args=[user.pk]))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["user"], user.pk)
+
+    def test_update_user_fields(self):
+        """Ensure that associated user fields can be updated."""
+        data = {
+            "first_name": "Max",
+            "last_name": "Mustermann",
+            "email": "max@example.com",
+        }
+        response = self.client.patch(self.url, data)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.user.refresh_from_db()
+        for field, value in data.items():
+            self.assertEqual(getattr(self.user, field), value)
+
+    def test_update_profile_fields(self):
+        """Ensure that profile-specific fields can be updated."""
+        data = {
+            "location": "Hamburg",
+            "tel": "0123456789",
+            "description": "Example description",
+            "working_hours": "9-17",
+        }
+        response = self.client.patch(self.url, data)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.profile.refresh_from_db()
+        for field, value in data.items():
+            self.assertEqual(getattr(self.profile, field), value)
+
+    def test_update_other_profile(self):
+        """Reject attempts to modify another user's profile."""
+        url = reverse("profile-detail", args=[self.other_user.pk])
+        response = self.client.patch(url, {"location": "Hamburg"})
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.other_profile.refresh_from_db()
+        self.assertEqual(self.other_profile.location, "")
+
+    def test_update_without_authentication(self):
+        """Reject profile updates without authentication."""
+        self.client.credentials()
+        response = self.client.patch(self.url, {"location": "Hamburg"})
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_update_duplicate_email(self):
+        """Reject an email address belonging to another user."""
+        self.other_user.email = "existing@example.com"
+        self.other_user.save()
+        response = self.client.patch(self.url, {"email": "existing@example.com"})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_update_invalid_email(self):
+        """Reject an invalid email address."""
+        response = self.client.patch(self.url, {"email": "invalid"})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_update_unchanged_email(self):
+        """Allow users to retain their existing email address."""
+        self.user.email = "customer@example.com"
+        self.user.save()
+        response = self.client.patch(self.url, {"email": self.user.email})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_read_only_fields(self):
+        """Ensure that read-only profile fields cannot be modified."""
+        data = {"type": "business", "username": "changed"}
+        response = self.client.patch(self.url, data)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.profile.refresh_from_db()
+        self.user.refresh_from_db()
+        self.assertEqual(self.profile.type, "customer")
+        self.assertEqual(self.user.username, "customer")
+
+    def test_put_is_not_allowed(self):
+        """Reject unsupported full profile updates."""
+        response = self.client.put(self.url, {})
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
+
+
+class ProfileListTests(APITestCase):
+    """Test business and customer profile list endpoints."""
+
+    def setUp(self):
+        """Create customer and business profiles for list tests."""
+        self.customer = User.objects.create_user(username="customer")
+        self.business = User.objects.create_user(username="business")
+        Profile.objects.create(user=self.customer, type="customer")
+        Profile.objects.create(user=self.business, type="business")
+        token = Token.objects.create(user=self.customer)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+        self.business_url = reverse("business-profiles")
+        self.customer_url = reverse("customer-profiles")
+
+    def test_business_profile_list(self):
+        """Ensure that only business profiles are returned."""
+        response = self.client.get(self.business_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsInstance(response.data, list)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]["user"], self.business.pk)
+        self.assertEqual(response.data[0]["type"], "business")
+
+    def test_customer_profile_list(self):
+        """Ensure that only customer profiles are returned."""
+        response = self.client.get(self.customer_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsInstance(response.data, list)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]["user"], self.customer.pk)
+        self.assertEqual(response.data[0]["type"], "customer")
+
+    def test_business_response_fields(self):
+        """Ensure that business profiles contain the expected fields."""
+        response = self.client.get(self.business_url)
+        expected = {
+            "user",
+            "username",
+            "first_name",
+            "last_name",
+            "file",
+            "location",
+            "tel",
+            "description",
+            "working_hours",
+            "type",
+        }
+        self.assertEqual(set(response.data[0]), expected)
+
+    def test_customer_response_fields(self):
+        """Ensure that customer profiles contain the expected fields."""
+        response = self.client.get(self.customer_url)
+        expected = {
+            "user",
+            "username",
+            "first_name",
+            "last_name",
+            "file",
+            "uploaded_at",
+            "type",
+        }
+        self.assertEqual(set(response.data[0]), expected)
+
+    def test_business_list_without_authentication(self):
+        """Reject unauthenticated business profile requests."""
+        self.client.credentials()
+        response = self.client.get(self.business_url)
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_customer_list_without_authentication(self):
+        """Reject unauthenticated customer profile requests."""
+        self.client.credentials()
+        response = self.client.get(self.customer_url)
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_empty_business_profile_list(self):
+        """Return an empty list when no business profiles exist."""
+        Profile.objects.filter(type="business").delete()
+        response = self.client.get(self.business_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, [])
+
+    def test_empty_customer_profile_list(self):
+        """Return an empty list when no customer profiles exist."""
+        Profile.objects.filter(type="customer").delete()
+        response = self.client.get(self.customer_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, [])
