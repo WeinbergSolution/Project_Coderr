@@ -11,6 +11,7 @@ from auth_app.models import Profile
 
 from .permissions import IsProfileOwnerOrReadOnly
 from .serializers import (
+    BusinessProfileSerializer,
     LoginSerializer,
     ProfileSerializer,
     RegistrationSerializer,
@@ -75,3 +76,14 @@ class ProfileDetailView(generics.RetrieveUpdateAPIView):
     lookup_field = "user_id"
     lookup_url_kwarg = "pk"
     http_method_names = ["get", "patch", "head", "options"]
+
+
+class BusinessProfileListView(generics.ListAPIView):
+    """List all business profiles for authenticated users."""
+
+    queryset = Profile.objects.filter(
+        type=Profile.ProfileType.BUSINESS,
+    ).select_related("user")
+    serializer_class = BusinessProfileSerializer
+    permission_classes = [IsAuthenticated]
+    pagination_class = None
