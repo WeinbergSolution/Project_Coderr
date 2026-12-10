@@ -835,3 +835,92 @@ class OfferUpdateTests(OfferTestBase):
             self.retrieve_url, self.get_offer_data(), format="json"
         )
         self.assertEqual(response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+
+
+class OfferDeleteTests(OfferTestBase):
+    """Test offer deletion and ownership permissions."""
+
+    def setUp(self):
+        """Authenticate the owner for offer deletion."""
+        super().setUp()
+        self.authenticate(self.business)
+
+    def test_delete_offer(self):
+        """Ensure that owners can delete their offers."""
+        response = self.client.delete(self.retrieve_url)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Offer.objects.filter(pk=self.offer.pk).exists())
+
+    def test_delete_offer_response_body(self):
+        """Ensure that successful deletion returns no response body."""
+        response = self.client.delete(self.retrieve_url)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(response.content, b"")
+
+    def test_delete_offer_cascades_to_packages(self):
+        """Ensure that associated packages are deleted automatically."""
+        detail_ids = list(self.offer.details.values_list("id", flat=True))
+        response = self.client.delete(self.retrieve_url)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(OfferDetail.objects.filter(pk__in=detail_ids).exists())
+
+    def test_delete_offer_preserves_other_offers(self):
+        """Ensure that unrelated offers and packages remain unchanged."""
+        other = self.create_offer(self.other_business)
+        response = self.client.delete(self.retrieve_url)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertTrue(Offer.objects.filter(pk=other.pk).exists())
+        self.assertEqual(other.details.count(), 3)
+
+    def test_delete_offer_preserves_owner(self):
+        """Ensure that deleting an offer does not delete its owner."""
+        response = self.client.delete(self.retrieve_url)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertTrue(User.objects.filter(pk=self.business.pk).exists())
+        self.assertTrue(Profile.objects.filter(user=self.business).exists())
+
+    def test_delete_offer_unauthenticated(self):
+        """Reject offer deletion by unauthenticated users."""
+        self.client.credentials()
+        response = self.client.delete(self.retrieve_url)
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(Offer.objects.count(), 1)
+        self.assertEqual(OfferDetail.objects.count(), 3)
+
+    def test_delete_offer_as_customer(self):
+        """Reject offer deletion by customer users."""
+        self.authenticate(self.customer)
+        response = self.client.delete(self.retrieve_url)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(Offer.objects.count(), 1)
+        self.assertEqual(OfferDetail.objects.count(), 3)
+
+    def test_delete_offer_as_other_business(self):
+        """Reject offer deletion by another business user."""
+        self.authenticate(self.other_business)
+        response = self.client.delete(self.retrieve_url)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(Offer.objects.count(), 1)
+        self.assertEqual(OfferDetail.objects.count(), 3)
+
+    def test_delete_nonexistent_offer(self):
+        """Return a not found response for nonexistent offers."""
+        url = reverse("offer-retrieve", args=[99999])
+        response = self.client.delete(url)
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_delete_offer_twice(self):
+        """Ensure that deleting an already deleted offer returns 404."""
+        first = self.client.delete(self.retrieve_url)
+        second = self.client.delete(self.retrieve_url)
+        self.assertEqual(first.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(second.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_deleted_offer_not_in_list(self):
+        """Ensure that deleted offers disappear from the public list."""
+        response = self.client.delete(self.retrieve_url)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 0)
+        self.assertEqual(response.data["results"], [])
