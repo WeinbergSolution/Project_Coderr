@@ -2,6 +2,7 @@
 
 from django.contrib.auth.models import User
 from django.urls import reverse
+from rest_framework import status
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APITestCase
 
@@ -57,3 +58,94 @@ class ReviewTestBase(APITestCase):
             "rating": 5,
             "description": "Excellent communication and service.",
         }
+
+
+class ReviewListTests(ReviewTestBase):
+    """Test listing reviews and related access permissions."""
+
+    def test_customer_can_list_reviews(self):
+        """Allow authenticated customers to retrieve reviews."""
+        self.authenticate(self.customer)
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_business_can_list_reviews(self):
+        """Allow authenticated business users to retrieve reviews."""
+        self.authenticate(self.business)
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_anonymous_user_cannot_list_reviews(self):
+        """Reject unauthenticated review list requests."""
+        response = self.client.get(self.list_url)
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+    def test_user_without_profile_can_list_reviews(self):
+        """Allow authenticated users without profiles to read reviews."""
+        Profile.objects.filter(user=self.customer).delete()
+        self.authenticate(self.customer)
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_review_list_is_not_paginated(self):
+        """Return reviews as an unpaginated list."""
+        self.authenticate(self.customer)
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsInstance(response.data, list)
+
+    def test_review_list_contains_all_reviews(self):
+        """Return reviews regardless of the authenticated reviewer."""
+        self.create_review(self.other_business, self.other_customer)
+        self.authenticate(self.customer)
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 2)
+
+    def test_review_list_response_fields(self):
+        """Return exactly the documented review response fields."""
+        self.authenticate(self.customer)
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        expected_fields = {
+            "id",
+            "business_user",
+            "reviewer",
+            "rating",
+            "description",
+            "created_at",
+            "updated_at",
+        }
+        self.assertEqual(set(response.data[0]), expected_fields)
+
+    def test_review_list_response_values(self):
+        """Return the correct stored review values."""
+        self.authenticate(self.customer)
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        data = response.data[0]
+        self.assertEqual(data["id"], self.review.pk)
+        self.assertEqual(data["business_user"], self.business.pk)
+        self.assertEqual(data["reviewer"], self.customer.pk)
+        self.assertEqual(data["rating"], self.review.rating)
+        self.assertEqual(data["description"], self.review.description)
+
+    def test_review_list_default_ordering(self):
+        """Return the most recently updated reviews first."""
+        new_review = self.create_review(self.other_business, self.other_customer)
+        self.authenticate(self.customer)
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data[0]["id"], new_review.pk)
+        self.assertEqual(response.data[1]["id"], self.review.pk)
+
+    def test_review_list_empty(self):
+        """Return an empty list when no reviews exist."""
+        Review.objects.all().delete()
+        self.authenticate(self.customer)
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, [])
