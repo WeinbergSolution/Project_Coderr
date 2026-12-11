@@ -75,3 +75,36 @@ class ReviewCreateSerializer(serializers.ModelSerializer):
     def to_representation(self, instance):
         """Return the complete review response after creation."""
         return ReviewSerializer(instance, context=self.context).data
+
+
+class ReviewUpdateSerializer(serializers.ModelSerializer):
+    """Validate and update existing reviews."""
+
+    class Meta:
+        """Define the writable review update fields."""
+
+        model = Review
+        fields = (
+            "rating",
+            "description",
+        )
+
+    def validate(self, attrs):
+        """Reject unauthorized fields and empty updates."""
+        invalid_fields = set(self.initial_data) - set(self.Meta.fields)
+        if invalid_fields:
+            raise serializers.ValidationError(
+                {
+                    field: "This field cannot be modified."
+                    for field in sorted(invalid_fields)
+                }
+            )
+        if not attrs:
+            raise serializers.ValidationError(
+                "At least one writable field is required."
+            )
+        return attrs
+
+    def to_representation(self, instance):
+        """Return the complete review response after updating."""
+        return ReviewSerializer(instance, context=self.context).data
