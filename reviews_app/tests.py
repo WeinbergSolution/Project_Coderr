@@ -149,3 +149,168 @@ class ReviewListTests(ReviewTestBase):
         response = self.client.get(self.list_url)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data, [])
+
+
+class ReviewFilterTests(ReviewTestBase):
+    """Test review filtering and ordering functionality."""
+
+    def setUp(self):
+        """Create additional reviews for filtering and ordering."""
+        super().setUp()
+        self.second_review = self.create_review(
+            self.business, self.other_customer, rating=2
+        )
+        self.third_review = self.create_review(
+            self.other_business, self.customer, rating=5
+        )
+        self.authenticate(self.customer)
+
+    def test_filter_by_business_user_id(self):
+        """Return only reviews for the requested business user."""
+        response = self.client.get(
+            self.list_url, {"business_user_id": self.business.pk}
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 2)
+        for review in response.data:
+            self.assertEqual(review["business_user"], self.business.pk)
+
+    def test_filter_by_reviewer_id(self):
+        """Return only reviews written by the requested reviewer."""
+        response = self.client.get(self.list_url, {"reviewer_id": self.customer.pk})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 2)
+        for review in response.data:
+            self.assertEqual(review["reviewer"], self.customer.pk)
+
+    def test_combined_filters(self):
+        """Apply business user and reviewer filters together."""
+        response = self.client.get(
+            self.list_url,
+            {
+                "business_user_id": self.business.pk,
+                "reviewer_id": self.customer.pk,
+            },
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]["id"], self.review.pk)
+
+    def test_filter_nonexistent_business_user(self):
+        """Return an empty list for an unknown business user."""
+        response = self.client.get(self.list_url, {"business_user_id": 999999})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, [])
+
+    def test_filter_nonexistent_reviewer(self):
+        """Return an empty list for an unknown reviewer."""
+        response = self.client.get(self.list_url, {"reviewer_id": 999999})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, [])
+
+    def test_invalid_business_user_id(self):
+        """Reject invalid business user identifiers."""
+        for value in ("invalid", "1.5", "-1", "0"):
+            with self.subTest(value=value):
+                response = self.client.get(self.list_url, {"business_user_id": value})
+                self.assertEqual(
+                    response.status_code,
+                    status.HTTP_400_BAD_REQUEST,
+                )
+
+    def test_invalid_reviewer_id(self):
+        """Reject invalid reviewer identifiers."""
+        for value in ("invalid", "1.5", "-1", "0"):
+            with self.subTest(value=value):
+                response = self.client.get(self.list_url, {"reviewer_id": value})
+                self.assertEqual(
+                    response.status_code,
+                    status.HTTP_400_BAD_REQUEST,
+                )
+
+    def test_empty_filter_values(self):
+        """Ignore empty filter parameters."""
+        response = self.client.get(
+            self.list_url,
+            {
+                "business_user_id": "",
+                "reviewer_id": "",
+            },
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 3)
+
+    def test_ordering_by_rating_ascending(self):
+        """Return reviews ordered by increasing rating."""
+        response = self.client.get(self.list_url, {"ordering": "rating"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        ratings = [review["rating"] for review in response.data]
+        self.assertEqual(ratings, [2, 4, 5])
+
+    def test_ordering_by_rating_descending(self):
+        """Return reviews ordered by decreasing rating."""
+        response = self.client.get(self.list_url, {"ordering": "-rating"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        ratings = [review["rating"] for review in response.data]
+        self.assertEqual(ratings, [5, 4, 2])
+
+    def test_ordering_by_updated_at_ascending(self):
+        """Return the least recently updated reviews first."""
+        response = self.client.get(self.list_url, {"ordering": "updated_at"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        review_ids = [review["id"] for review in response.data]
+        self.assertEqual(
+            review_ids,
+            [
+                self.review.pk,
+                self.second_review.pk,
+                self.third_review.pk,
+            ],
+        )
+
+    def test_ordering_by_updated_at_descending(self):
+        """Return the most recently updated reviews first."""
+        response = self.client.get(self.list_url, {"ordering": "-updated_at"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        review_ids = [review["id"] for review in response.data]
+        self.assertEqual(
+            review_ids,
+            [
+                self.third_review.pk,
+                self.second_review.pk,
+                self.review.pk,
+            ],
+        )
+
+    def test_invalid_ordering_field(self):
+        """Use default ordering for unsupported ordering fields."""
+        response = self.client.get(self.list_url, {"ordering": "description"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        review_ids = [review["id"] for review in response.data]
+        self.assertEqual(
+            review_ids,
+            [
+                self.third_review.pk,
+                self.second_review.pk,
+                self.review.pk,
+            ],
+        )
+
+    def test_filter_with_ordering(self):
+        """Combine business user filtering with rating ordering."""
+        response = self.client.get(
+            self.list_url,
+            {
+                "business_user_id": self.business.pk,
+                "ordering": "-rating",
+            },
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        review_ids = [review["id"] for review in response.data]
+        self.assertEqual(
+            review_ids,
+            [
+                self.review.pk,
+                self.second_review.pk,
+            ],
+        )
