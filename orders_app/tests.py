@@ -2,14 +2,15 @@
 
 from decimal import Decimal
 
-from django.contrib.auth.models import User
+from django.contrib.auth.models import AnonymousUser, User
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.authtoken.models import Token
-from rest_framework.test import APITestCase
+from rest_framework.test import APIRequestFactory, APITestCase
 
 from auth_app.models import Profile
 from offers_app.models import Offer, OfferDetail
+from orders_app.api.permissions import IsBusinessUser
 from orders_app.models import Order
 
 
@@ -1114,3 +1115,14 @@ class OrderModelTests(OrderTestBase):
             self.order.updated_at,
             self.order.created_at,
         )
+
+
+class OrderPermissionTests(APITestCase):
+    """Test individual order permission behavior."""
+
+    def test_business_permission_rejects_anonymous_user(self):
+        """Ensure business permissions reject anonymous users."""
+        request = APIRequestFactory().patch("/api/orders/1/")
+        request.user = AnonymousUser()
+        permission = IsBusinessUser()
+        self.assertFalse(permission.has_permission(request, None))
