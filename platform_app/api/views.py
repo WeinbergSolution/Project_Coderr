@@ -33,11 +33,15 @@ class BaseInfoView(generics.GenericAPIView):
         )
         return {
             "review_count": review_statistics["review_count"],
-            "average_rating": round(review_statistics["average_rating"] or 0.0, 1),
+            "average_rating": round(
+                review_statistics["average_rating"] or 0.0, 1
+            ),
             "business_profile_count": self.get_business_profile_count(),
             "offer_count": Offer.objects.count(),
         }
 
     def get_business_profile_count(self):
         """Count all registered business profiles."""
-        return Profile.objects.filter(type=Profile.ProfileType.BUSINESS).count()
+        return Profile.objects.filter(
+            type=Profile.ProfileType.BUSINESS
+        ).count()

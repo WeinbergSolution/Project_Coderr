@@ -161,10 +161,14 @@ class OfferWriteSerializer(serializers.ModelSerializer):
     def validate_details(self, value):
         """Validate package types and prevent duplicate packages."""
         if any("offer_type" not in detail for detail in value):
-            raise serializers.ValidationError("Each package requires an offer type.")
+            raise serializers.ValidationError(
+                "Each package requires an offer type."
+            )
         offer_types = [detail["offer_type"] for detail in value]
         if len(offer_types) != len(set(offer_types)):
-            raise serializers.ValidationError("Offer package types must be unique.")
+            raise serializers.ValidationError(
+                "Offer package types must be unique."
+            )
         if self.instance is None:
             self.validate_required_packages(offer_types)
         return value
@@ -202,7 +206,9 @@ class OfferWriteSerializer(serializers.ModelSerializer):
         """Update existing packages without changing their identities."""
         for detail in details:
             offer_type = detail.pop("offer_type")
-            updated = offer.details.filter(offer_type=offer_type).update(**detail)
+            updated = offer.details.filter(offer_type=offer_type).update(
+                **detail
+            )
             if not updated:
                 raise serializers.ValidationError(
                     "The specified offer package does not exist."

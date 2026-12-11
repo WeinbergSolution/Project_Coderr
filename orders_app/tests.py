@@ -70,7 +70,9 @@ class OrderTestBase(APITestCase):
             **self.get_package_data(),
         )
 
-    def create_order(self, customer, business, order_status=Order.Status.IN_PROGRESS):
+    def create_order(
+        self, customer, business, order_status=Order.Status.IN_PROGRESS
+    ):
         """Create an order with independent package data."""
         return Order.objects.create(
             customer_user=customer,
@@ -906,7 +908,9 @@ class CompletedOrderCountTests(OrderTestBase):
     def test_multiple_completed_orders_are_counted(self):
         """Count completed orders from different customers."""
         self.create_order(self.customer, self.business, Order.Status.COMPLETED)
-        self.create_order(self.other_customer, self.business, Order.Status.COMPLETED)
+        self.create_order(
+            self.other_customer, self.business, Order.Status.COMPLETED
+        )
         self.authenticate(self.customer)
         response = self.client.get(self.completed_count_url)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -930,7 +934,9 @@ class CompletedOrderCountTests(OrderTestBase):
 
     def test_foreign_business_orders_are_not_counted(self):
         """Exclude completed orders assigned to other businesses."""
-        self.create_order(self.customer, self.other_business, Order.Status.COMPLETED)
+        self.create_order(
+            self.customer, self.other_business, Order.Status.COMPLETED
+        )
         self.authenticate(self.customer)
         response = self.client.get(self.completed_count_url)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -1000,7 +1006,9 @@ class CompletedOrderCountTests(OrderTestBase):
     def test_post_method_is_not_allowed(self):
         """Reject POST requests to the completed count endpoint."""
         self.authenticate(self.business)
-        response = self.client.post(self.completed_count_url, {}, format="json")
+        response = self.client.post(
+            self.completed_count_url, {}, format="json"
+        )
         self.assertEqual(
             response.status_code,
             status.HTTP_405_METHOD_NOT_ALLOWED,

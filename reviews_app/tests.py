@@ -143,7 +143,9 @@ class ReviewListTests(ReviewTestBase):
 
     def test_review_list_default_ordering(self):
         """Return the most recently updated reviews first."""
-        new_review = self.create_review(self.other_business, self.other_customer)
+        new_review = self.create_review(
+            self.other_business, self.other_customer
+        )
         self.authenticate(self.customer)
         response = self.client.get(self.list_url)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -185,7 +187,9 @@ class ReviewFilterTests(ReviewTestBase):
 
     def test_filter_by_reviewer_id(self):
         """Return only reviews written by the requested reviewer."""
-        response = self.client.get(self.list_url, {"reviewer_id": self.customer.pk})
+        response = self.client.get(
+            self.list_url, {"reviewer_id": self.customer.pk}
+        )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data), 2)
         for review in response.data:
@@ -220,7 +224,9 @@ class ReviewFilterTests(ReviewTestBase):
         """Reject invalid business user identifiers."""
         for value in ("invalid", "1.5", "-1", "0"):
             with self.subTest(value=value):
-                response = self.client.get(self.list_url, {"business_user_id": value})
+                response = self.client.get(
+                    self.list_url, {"business_user_id": value}
+                )
                 self.assertEqual(
                     response.status_code,
                     status.HTTP_400_BAD_REQUEST,
@@ -230,7 +236,9 @@ class ReviewFilterTests(ReviewTestBase):
         """Reject invalid reviewer identifiers."""
         for value in ("invalid", "1.5", "-1", "0"):
             with self.subTest(value=value):
-                response = self.client.get(self.list_url, {"reviewer_id": value})
+                response = self.client.get(
+                    self.list_url, {"reviewer_id": value}
+                )
                 self.assertEqual(
                     response.status_code,
                     status.HTTP_400_BAD_REQUEST,
@@ -462,7 +470,9 @@ class ReviewCreateTests(ReviewTestBase):
                 data = self.get_review_data()
                 data.pop(field)
                 response = self.client.post(self.list_url, data, format="json")
-                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(
+                    response.status_code, status.HTTP_400_BAD_REQUEST
+                )
 
     def test_invalid_rating_values(self):
         """Reject ratings outside the supported integer range."""
@@ -472,7 +482,9 @@ class ReviewCreateTests(ReviewTestBase):
                 data = self.get_review_data()
                 data["rating"] = value
                 response = self.client.post(self.list_url, data, format="json")
-                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(
+                    response.status_code, status.HTTP_400_BAD_REQUEST
+                )
 
     def test_minimum_rating_is_accepted(self):
         """Accept the minimum supported rating."""
@@ -500,7 +512,9 @@ class ReviewCreateTests(ReviewTestBase):
                 data = self.get_review_data()
                 data["description"] = value
                 response = self.client.post(self.list_url, data, format="json")
-                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(
+                    response.status_code, status.HTTP_400_BAD_REQUEST
+                )
 
     def test_invalid_business_user_values(self):
         """Reject invalid business user identifiers."""
@@ -510,7 +524,9 @@ class ReviewCreateTests(ReviewTestBase):
                 data = self.get_review_data()
                 data["business_user"] = value
                 response = self.client.post(self.list_url, data, format="json")
-                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(
+                    response.status_code, status.HTTP_400_BAD_REQUEST
+                )
 
     def test_empty_request_is_rejected(self):
         """Reject review creation without request data."""
@@ -549,7 +565,9 @@ class ReviewUpdateTests(ReviewTestBase):
         """Allow rating updates without changing the description."""
         self.authenticate(self.customer)
         description = self.review.description
-        response = self.client.patch(self.detail_url, {"rating": 5}, format="json")
+        response = self.client.patch(
+            self.detail_url, {"rating": 5}, format="json"
+        )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.review.refresh_from_db()
         self.assertEqual(self.review.rating, 5)
@@ -571,7 +589,9 @@ class ReviewUpdateTests(ReviewTestBase):
 
     def test_anonymous_user_cannot_update_review(self):
         """Reject unauthenticated review update requests."""
-        response = self.client.patch(self.detail_url, {"rating": 5}, format="json")
+        response = self.client.patch(
+            self.detail_url, {"rating": 5}, format="json"
+        )
         self.assertEqual(
             response.status_code,
             status.HTTP_401_UNAUTHORIZED,
@@ -580,19 +600,25 @@ class ReviewUpdateTests(ReviewTestBase):
     def test_other_customer_cannot_update_review(self):
         """Prevent customers from updating another user's review."""
         self.authenticate(self.other_customer)
-        response = self.client.patch(self.detail_url, {"rating": 5}, format="json")
+        response = self.client.patch(
+            self.detail_url, {"rating": 5}, format="json"
+        )
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_reviewed_business_cannot_update_review(self):
         """Prevent business users from modifying received reviews."""
         self.authenticate(self.business)
-        response = self.client.patch(self.detail_url, {"rating": 5}, format="json")
+        response = self.client.patch(
+            self.detail_url, {"rating": 5}, format="json"
+        )
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_other_business_cannot_update_review(self):
         """Prevent unrelated business users from updating reviews."""
         self.authenticate(self.other_business)
-        response = self.client.patch(self.detail_url, {"rating": 5}, format="json")
+        response = self.client.patch(
+            self.detail_url, {"rating": 5}, format="json"
+        )
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_nonexistent_review_cannot_be_updated(self):
@@ -605,7 +631,9 @@ class ReviewUpdateTests(ReviewTestBase):
     def test_update_response_fields(self):
         """Return the complete documented review response."""
         self.authenticate(self.customer)
-        response = self.client.patch(self.detail_url, {"rating": 5}, format="json")
+        response = self.client.patch(
+            self.detail_url, {"rating": 5}, format="json"
+        )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         expected_fields = {
             "id",
@@ -626,7 +654,9 @@ class ReviewUpdateTests(ReviewTestBase):
                 response = self.client.patch(
                     self.detail_url, {"rating": value}, format="json"
                 )
-                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(
+                    response.status_code, status.HTTP_400_BAD_REQUEST
+                )
 
     def test_invalid_description_values(self):
         """Reject invalid descriptions during review updates."""
@@ -638,19 +668,25 @@ class ReviewUpdateTests(ReviewTestBase):
                     {"description": value},
                     format="json",
                 )
-                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(
+                    response.status_code, status.HTTP_400_BAD_REQUEST
+                )
 
     def test_minimum_rating_is_accepted(self):
         """Accept the minimum supported rating during updates."""
         self.authenticate(self.customer)
-        response = self.client.patch(self.detail_url, {"rating": 1}, format="json")
+        response = self.client.patch(
+            self.detail_url, {"rating": 1}, format="json"
+        )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["rating"], 1)
 
     def test_maximum_rating_is_accepted(self):
         """Accept the maximum supported rating during updates."""
         self.authenticate(self.customer)
-        response = self.client.patch(self.detail_url, {"rating": 5}, format="json")
+        response = self.client.patch(
+            self.detail_url, {"rating": 5}, format="json"
+        )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["rating"], 5)
 
@@ -686,7 +722,9 @@ class ReviewUpdateTests(ReviewTestBase):
                 response = self.client.patch(
                     self.detail_url, {field: "invalid"}, format="json"
                 )
-                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(
+                    response.status_code, status.HTTP_400_BAD_REQUEST
+                )
 
     def test_unknown_field_is_rejected(self):
         """Reject unsupported fields during review updates."""
@@ -719,7 +757,9 @@ class ReviewUpdateTests(ReviewTestBase):
         """Preserve the original review creation timestamp."""
         self.authenticate(self.customer)
         created_at = self.review.created_at
-        response = self.client.patch(self.detail_url, {"rating": 5}, format="json")
+        response = self.client.patch(
+            self.detail_url, {"rating": 5}, format="json"
+        )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.review.refresh_from_db()
         self.assertEqual(self.review.created_at, created_at)
@@ -732,7 +772,9 @@ class ReviewUpdateTests(ReviewTestBase):
         )
         self.review.refresh_from_db()
         updated_at = self.review.updated_at
-        response = self.client.patch(self.detail_url, {"rating": 5}, format="json")
+        response = self.client.patch(
+            self.detail_url, {"rating": 5}, format="json"
+        )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.review.refresh_from_db()
         self.assertGreater(self.review.updated_at, updated_at)
@@ -740,7 +782,9 @@ class ReviewUpdateTests(ReviewTestBase):
     def test_put_method_is_not_allowed(self):
         """Reject full review replacement requests."""
         self.authenticate(self.customer)
-        response = self.client.put(self.detail_url, {"rating": 5}, format="json")
+        response = self.client.put(
+            self.detail_url, {"rating": 5}, format="json"
+        )
         self.assertEqual(
             response.status_code,
             status.HTTP_405_METHOD_NOT_ALLOWED,
@@ -995,7 +1039,9 @@ class ReviewPermissionTests(ReviewTestBase):
         """Deny anonymous users access to review endpoints."""
         request = self.factory.get(self.list_url)
         request.user = AnonymousUser()
-        self.assertFalse(self.customer_permission.has_permission(request, None))
+        self.assertFalse(
+            self.customer_permission.has_permission(request, None)
+        )
 
     def test_authenticated_user_has_read_permission(self):
         """Allow authenticated users to perform safe requests."""
@@ -1013,14 +1059,18 @@ class ReviewPermissionTests(ReviewTestBase):
         """Prevent business users from creating reviews."""
         request = self.factory.post(self.list_url)
         request.user = self.business
-        self.assertFalse(self.customer_permission.has_permission(request, None))
+        self.assertFalse(
+            self.customer_permission.has_permission(request, None)
+        )
 
     def test_user_without_profile_has_no_create_permission(self):
         """Prevent users without customer profiles from creating reviews."""
         Profile.objects.filter(user=self.customer).delete()
         request = self.factory.post(self.list_url)
         request.user = self.customer
-        self.assertFalse(self.customer_permission.has_permission(request, None))
+        self.assertFalse(
+            self.customer_permission.has_permission(request, None)
+        )
 
     def test_safe_methods_have_object_permission(self):
         """Allow safe object requests regardless of review ownership."""
@@ -1039,7 +1089,9 @@ class ReviewPermissionTests(ReviewTestBase):
         request = self.factory.patch(self.detail_url)
         request.user = self.customer
         self.assertTrue(
-            self.reviewer_permission.has_object_permission(request, None, self.review)
+            self.reviewer_permission.has_object_permission(
+                request, None, self.review
+            )
         )
 
     def test_other_customer_has_no_update_permission(self):
@@ -1047,7 +1099,9 @@ class ReviewPermissionTests(ReviewTestBase):
         request = self.factory.patch(self.detail_url)
         request.user = self.other_customer
         self.assertFalse(
-            self.reviewer_permission.has_object_permission(request, None, self.review)
+            self.reviewer_permission.has_object_permission(
+                request, None, self.review
+            )
         )
 
     def test_reviewer_has_delete_permission(self):
@@ -1055,7 +1109,9 @@ class ReviewPermissionTests(ReviewTestBase):
         request = self.factory.delete(self.detail_url)
         request.user = self.customer
         self.assertTrue(
-            self.reviewer_permission.has_object_permission(request, None, self.review)
+            self.reviewer_permission.has_object_permission(
+                request, None, self.review
+            )
         )
 
     def test_business_has_no_delete_permission(self):
@@ -1063,5 +1119,7 @@ class ReviewPermissionTests(ReviewTestBase):
         request = self.factory.delete(self.detail_url)
         request.user = self.business
         self.assertFalse(
-            self.reviewer_permission.has_object_permission(request, None, self.review)
+            self.reviewer_permission.has_object_permission(
+                request, None, self.review
+            )
         )

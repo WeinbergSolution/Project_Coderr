@@ -21,5 +21,7 @@ class OfferPagination(PageNumberPagination):
         except ValueError:
             raise ValidationError({"page_size": "Enter a valid integer."})
         if not 1 <= page_size <= self.max_page_size:
-            raise ValidationError({"page_size": "Page size must be between 1 and 100."})
+            raise ValidationError(
+                {"page_size": "Page size must be between 1 and 100."}
+            )
         return page_size

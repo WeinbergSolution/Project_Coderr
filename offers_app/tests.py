@@ -152,7 +152,9 @@ class OfferListTests(OfferTestBase):
         for detail in details:
             with self.subTest(detail=detail):
                 self.assertEqual(set(detail), {"id", "url"})
-                self.assertEqual(detail["url"], f"/offerdetails/{detail['id']}/")
+                self.assertEqual(
+                    detail["url"], f"/offerdetails/{detail['id']}/"
+                )
 
     def test_empty_offer_list(self):
         """Ensure that an empty database returns an empty offer list."""
@@ -182,7 +184,9 @@ class OfferFilterTests(OfferTestBase):
     def setUp(self):
         """Create additional offers with different package values."""
         super().setUp()
-        self.other_offer = self.create_offer(self.other_business, "Logo Design")
+        self.other_offer = self.create_offer(
+            self.other_business, "Logo Design"
+        )
         self.other_offer.details.update(
             price=Decimal("50.00"),
             delivery_time_in_days=3,
@@ -192,7 +196,9 @@ class OfferFilterTests(OfferTestBase):
 
     def test_filter_by_creator(self):
         """Ensure that offers can be filtered by their creator."""
-        response = self.client.get(self.list_url, {"creator_id": self.business.pk})
+        response = self.client.get(
+            self.list_url, {"creator_id": self.business.pk}
+        )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["count"], 1)
         self.assertEqual(response.data["results"][0]["id"], self.offer.pk)
@@ -209,7 +215,9 @@ class OfferFilterTests(OfferTestBase):
         response = self.client.get(self.list_url, {"max_delivery_time": 3})
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["count"], 1)
-        self.assertEqual(response.data["results"][0]["id"], self.other_offer.pk)
+        self.assertEqual(
+            response.data["results"][0]["id"], self.other_offer.pk
+        )
 
     def test_combined_filters(self):
         """Ensure that multiple offer filters can be combined."""
@@ -242,7 +250,9 @@ class OfferFilterTests(OfferTestBase):
         response = self.client.get(self.list_url, {"search": "logo creation"})
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["count"], 1)
-        self.assertEqual(response.data["results"][0]["id"], self.other_offer.pk)
+        self.assertEqual(
+            response.data["results"][0]["id"], self.other_offer.pk
+        )
 
     def test_case_insensitive_search(self):
         """Ensure that offer searches are case insensitive."""
@@ -274,28 +284,40 @@ class OfferFilterTests(OfferTestBase):
         """Ensure that recently updated offers can be returned first."""
         response = self.client.get(self.list_url, {"ordering": "-updated_at"})
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data["results"][0]["id"], self.other_offer.pk)
+        self.assertEqual(
+            response.data["results"][0]["id"], self.other_offer.pk
+        )
 
     def test_invalid_creator_id(self):
         """Reject invalid creator ID filter values."""
         for value in ("abc", "1.5", "-1", "0"):
             with self.subTest(value=value):
-                response = self.client.get(self.list_url, {"creator_id": value})
-                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                response = self.client.get(
+                    self.list_url, {"creator_id": value}
+                )
+                self.assertEqual(
+                    response.status_code, status.HTTP_400_BAD_REQUEST
+                )
 
     def test_invalid_minimum_price(self):
         """Reject invalid minimum price filter values."""
         for value in ("abc", "-1"):
             with self.subTest(value=value):
                 response = self.client.get(self.list_url, {"min_price": value})
-                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(
+                    response.status_code, status.HTTP_400_BAD_REQUEST
+                )
 
     def test_invalid_maximum_delivery_time(self):
         """Reject invalid maximum delivery time filter values."""
         for value in ("abc", "2.5", "-1"):
             with self.subTest(value=value):
-                response = self.client.get(self.list_url, {"max_delivery_time": value})
-                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                response = self.client.get(
+                    self.list_url, {"max_delivery_time": value}
+                )
+                self.assertEqual(
+                    response.status_code, status.HTTP_400_BAD_REQUEST
+                )
 
 
 class OfferPaginationTests(OfferTestBase):
@@ -363,7 +385,9 @@ class OfferPaginationTests(OfferTestBase):
         for value in ("abc", "2.5", "0", "-1", "101", ""):
             with self.subTest(value=value):
                 response = self.client.get(self.list_url, {"page_size": value})
-                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(
+                    response.status_code, status.HTTP_400_BAD_REQUEST
+                )
                 self.assertIn("page_size", response.data)
 
     def test_invalid_page_number(self):
@@ -371,7 +395,9 @@ class OfferPaginationTests(OfferTestBase):
         for value in ("abc", "0", "-1", "99999"):
             with self.subTest(value=value):
                 response = self.client.get(self.list_url, {"page": value})
-                self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+                self.assertEqual(
+                    response.status_code, status.HTTP_404_NOT_FOUND
+                )
 
     def test_pagination_preserves_query_parameters(self):
         """Ensure that pagination links preserve query parameters."""
@@ -449,7 +475,9 @@ class OfferCreateTests(OfferTestBase):
         self.assertEqual(detail.price, Decimal("100.00"))
         self.assertEqual(detail.delivery_time_in_days, 7)
         self.assertEqual(detail.revisions, 3)
-        self.assertEqual(detail.features, self.payload["details"][0]["features"])
+        self.assertEqual(
+            detail.features, self.payload["details"][0]["features"]
+        )
 
     def test_create_offer_unauthenticated(self):
         """Reject offer creation by unauthenticated users."""
@@ -737,7 +765,9 @@ class OfferUpdateTests(OfferTestBase):
         detail = {"offer_type": "basic", "price": 150}
         response = self.patch_offer({"details": [detail]})
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        packages = {item["offer_type"]: item for item in response.data["details"]}
+        packages = {
+            item["offer_type"]: item for item in response.data["details"]
+        }
         self.assertEqual(packages["basic"]["price"], Decimal("150.00"))
 
     def test_update_recalculates_minimum_price(self):
@@ -835,7 +865,9 @@ class OfferUpdateTests(OfferTestBase):
         response = self.client.put(
             self.retrieve_url, self.get_offer_data(), format="json"
         )
-        self.assertEqual(response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+        self.assertEqual(
+            response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED
+        )
 
 
 class OfferDeleteTests(OfferTestBase):
@@ -863,7 +895,9 @@ class OfferDeleteTests(OfferTestBase):
         detail_ids = list(self.offer.details.values_list("id", flat=True))
         response = self.client.delete(self.retrieve_url)
         self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
-        self.assertFalse(OfferDetail.objects.filter(pk__in=detail_ids).exists())
+        self.assertFalse(
+            OfferDetail.objects.filter(pk__in=detail_ids).exists()
+        )
 
     def test_delete_offer_preserves_other_offers(self):
         """Ensure that unrelated offers and packages remain unchanged."""
@@ -1008,7 +1042,9 @@ class OfferDetailTests(OfferTestBase):
                 url = reverse("offer-detail", args=[detail.pk])
                 response = self.client.get(url)
                 self.assertEqual(response.status_code, status.HTTP_200_OK)
-                self.assertEqual(response.data["offer_type"], detail.offer_type)
+                self.assertEqual(
+                    response.data["offer_type"], detail.offer_type
+                )
 
     def test_offer_detail_ignores_list_filters(self):
         """Ensure that list filters do not affect package retrieval."""
@@ -1081,14 +1117,18 @@ class OfferModelTests(OfferTestBase):
         """Allow identical package types across different offers."""
         other = self.create_offer(self.other_business)
         self.assertTrue(other.details.filter(offer_type="basic").exists())
-        self.assertEqual(OfferDetail.objects.filter(offer_type="basic").count(), 2)
+        self.assertEqual(
+            OfferDetail.objects.filter(offer_type="basic").count(), 2
+        )
 
     def test_delete_user_cascades_to_offers(self):
         """Ensure that deleting a creator removes associated offers."""
         offer_id = self.offer.pk
         self.business.delete()
         self.assertFalse(Offer.objects.filter(pk=offer_id).exists())
-        self.assertFalse(OfferDetail.objects.filter(offer_id=offer_id).exists())
+        self.assertFalse(
+            OfferDetail.objects.filter(offer_id=offer_id).exists()
+        )
 
     def test_offer_type_choices(self):
         """Ensure that all required package types are available."""

@@ -49,7 +49,9 @@ class OrderCreateSerializer(serializers.Serializer):
         try:
             return OfferDetail.objects.select_related("offer").get(pk=value)
         except OfferDetail.DoesNotExist as exc:
-            raise NotFound("The specified offer package does not exist.") from exc
+            raise NotFound(
+                "The specified offer package does not exist."
+            ) from exc
 
     @transaction.atomic
     def create(self, validated_data):
@@ -99,7 +101,9 @@ class OrderUpdateSerializer(serializers.ModelSerializer):
                 }
             )
         if "status" not in attrs:
-            raise serializers.ValidationError({"status": "This field is required."})
+            raise serializers.ValidationError(
+                {"status": "This field is required."}
+            )
         return attrs
 
     def to_representation(self, instance):
