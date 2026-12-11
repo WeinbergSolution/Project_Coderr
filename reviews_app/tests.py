@@ -2,15 +2,19 @@
 
 from unittest.mock import patch
 
-from django.contrib.auth.models import User
+from django.contrib.auth.models import AnonymousUser, User
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.authtoken.models import Token
-from rest_framework.test import APITestCase
+from rest_framework.test import APIRequestFactory, APITestCase
 
 from auth_app.models import Profile
+from reviews_app.api.permissions import (
+    IsCustomerOrReadOnly,
+    IsReviewerOrReadOnly,
+)
 from reviews_app.models import Review
 
 
@@ -975,3 +979,89 @@ class ReviewModelTests(ReviewTestBase):
         self.review.save()
         self.review.refresh_from_db()
         self.assertGreater(self.review.updated_at, previous_timestamp)
+
+
+class ReviewPermissionTests(ReviewTestBase):
+    """Test review permission classes independently of API views."""
+
+    def setUp(self):
+        """Initialize the request factory and permission instances."""
+        super().setUp()
+        self.factory = APIRequestFactory()
+        self.customer_permission = IsCustomerOrReadOnly()
+        self.reviewer_permission = IsReviewerOrReadOnly()
+
+    def test_anonymous_user_has_no_permission(self):
+        """Deny anonymous users access to review endpoints."""
+        request = self.factory.get(self.list_url)
+        request.user = AnonymousUser()
+        self.assertFalse(self.customer_permission.has_permission(request, None))
+
+    def test_authenticated_user_has_read_permission(self):
+        """Allow authenticated users to perform safe requests."""
+        request = self.factory.get(self.list_url)
+        request.user = self.business
+        self.assertTrue(self.customer_permission.has_permission(request, None))
+
+    def test_customer_has_create_permission(self):
+        """Allow customers to create reviews."""
+        request = self.factory.post(self.list_url)
+        request.user = self.customer
+        self.assertTrue(self.customer_permission.has_permission(request, None))
+
+    def test_business_has_no_create_permission(self):
+        """Prevent business users from creating reviews."""
+        request = self.factory.post(self.list_url)
+        request.user = self.business
+        self.assertFalse(self.customer_permission.has_permission(request, None))
+
+    def test_user_without_profile_has_no_create_permission(self):
+        """Prevent users without customer profiles from creating reviews."""
+        Profile.objects.filter(user=self.customer).delete()
+        request = self.factory.post(self.list_url)
+        request.user = self.customer
+        self.assertFalse(self.customer_permission.has_permission(request, None))
+
+    def test_safe_methods_have_object_permission(self):
+        """Allow safe object requests regardless of review ownership."""
+        for method in ("get", "head", "options"):
+            with self.subTest(method=method):
+                request = getattr(self.factory, method)(self.detail_url)
+                request.user = self.other_customer
+                self.assertTrue(
+                    self.reviewer_permission.has_object_permission(
+                        request, None, self.review
+                    )
+                )
+
+    def test_reviewer_has_update_permission(self):
+        """Allow reviewers to modify their own reviews."""
+        request = self.factory.patch(self.detail_url)
+        request.user = self.customer
+        self.assertTrue(
+            self.reviewer_permission.has_object_permission(request, None, self.review)
+        )
+
+    def test_other_customer_has_no_update_permission(self):
+        """Prevent customers from modifying another user's review."""
+        request = self.factory.patch(self.detail_url)
+        request.user = self.other_customer
+        self.assertFalse(
+            self.reviewer_permission.has_object_permission(request, None, self.review)
+        )
+
+    def test_reviewer_has_delete_permission(self):
+        """Allow reviewers to delete their own reviews."""
+        request = self.factory.delete(self.detail_url)
+        request.user = self.customer
+        self.assertTrue(
+            self.reviewer_permission.has_object_permission(request, None, self.review)
+        )
+
+    def test_business_has_no_delete_permission(self):
+        """Prevent business users from deleting received reviews."""
+        request = self.factory.delete(self.detail_url)
+        request.user = self.business
+        self.assertFalse(
+            self.reviewer_permission.has_object_permission(request, None, self.review)
+        )
