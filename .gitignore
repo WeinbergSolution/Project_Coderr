@@ -164,8 +164,3 @@ cython_debug/
 # Visual Studio Code settings
 .vscode/
 
-# Coverage reports
-.coverage
-.coverage.*
-htmlcov/
-coverage.xml
