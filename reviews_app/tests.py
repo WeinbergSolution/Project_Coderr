@@ -760,3 +760,95 @@ class ReviewUpdateTests(ReviewTestBase):
             response.status_code,
             status.HTTP_405_METHOD_NOT_ALLOWED,
         )
+
+
+class ReviewDeleteTests(ReviewTestBase):
+    """Test review deletion and ownership permissions."""
+
+    def test_reviewer_can_delete_review(self):
+        """Allow reviewers to delete their own reviews."""
+        self.authenticate(self.customer)
+        response = self.client.delete(self.detail_url)
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_204_NO_CONTENT,
+        )
+
+    def test_deleted_review_is_removed_from_database(self):
+        """Remove the deleted review from the database."""
+        self.authenticate(self.customer)
+        response = self.client.delete(self.detail_url)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Review.objects.filter(pk=self.review.pk).exists())
+
+    def test_delete_response_has_no_content(self):
+        """Return an empty response after successful deletion."""
+        self.authenticate(self.customer)
+        response = self.client.delete(self.detail_url)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(response.content, b"")
+
+    def test_anonymous_user_cannot_delete_review(self):
+        """Reject unauthenticated review deletion requests."""
+        response = self.client.delete(self.detail_url)
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+        self.assertTrue(Review.objects.filter(pk=self.review.pk).exists())
+
+    def test_other_customer_cannot_delete_review(self):
+        """Prevent customers from deleting another user's review."""
+        self.authenticate(self.other_customer)
+        response = self.client.delete(self.detail_url)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertTrue(Review.objects.filter(pk=self.review.pk).exists())
+
+    def test_reviewed_business_cannot_delete_review(self):
+        """Prevent business users from deleting received reviews."""
+        self.authenticate(self.business)
+        response = self.client.delete(self.detail_url)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertTrue(Review.objects.filter(pk=self.review.pk).exists())
+
+    def test_other_business_cannot_delete_review(self):
+        """Prevent unrelated business users from deleting reviews."""
+        self.authenticate(self.other_business)
+        response = self.client.delete(self.detail_url)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertTrue(Review.objects.filter(pk=self.review.pk).exists())
+
+    def test_nonexistent_review_cannot_be_deleted(self):
+        """Return not found when the requested review does not exist."""
+        self.authenticate(self.customer)
+        url = reverse("review-detail", kwargs={"pk": 999999})
+        response = self.client.delete(url)
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_review_cannot_be_deleted_twice(self):
+        """Return not found when deleting an already removed review."""
+        self.authenticate(self.customer)
+        response = self.client.delete(self.detail_url)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        response = self.client.delete(self.detail_url)
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_deletion_preserves_other_reviews(self):
+        """Preserve unrelated reviews when deleting a review."""
+        other_review = self.create_review(self.business, self.other_customer)
+        self.authenticate(self.customer)
+        response = self.client.delete(self.detail_url)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertTrue(Review.objects.filter(pk=other_review.pk).exists())
+        self.assertEqual(Review.objects.count(), 1)
+
+    def test_customer_can_review_business_again_after_deletion(self):
+        """Allow a new review after deleting the previous review."""
+        self.authenticate(self.customer)
+        response = self.client.delete(self.detail_url)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        data = self.get_review_data()
+        data["business_user"] = self.business.pk
+        response = self.client.post(self.list_url, data, format="json")
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(Review.objects.count(), 1)
