@@ -3,7 +3,8 @@
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
-from django.db import IntegrityError
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.authtoken.models import Token
@@ -852,3 +853,125 @@ class ReviewDeleteTests(ReviewTestBase):
         response = self.client.post(self.list_url, data, format="json")
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(Review.objects.count(), 1)
+
+
+class ReviewModelTests(ReviewTestBase):
+    """Test review model validation and database relationships."""
+
+    def test_review_string_representation(self):
+        """Return the reviewer and rating in the string representation."""
+        representation = str(self.review)
+        self.assertIn(self.customer.username, representation)
+        self.assertIn(str(self.review.rating), representation)
+
+    def test_review_business_user_relationship(self):
+        """Associate the review with the correct business user."""
+        self.assertEqual(self.review.business_user, self.business)
+
+    def test_review_reviewer_relationship(self):
+        """Associate the review with the correct reviewer."""
+        self.assertEqual(self.review.reviewer, self.customer)
+
+    def test_business_received_reviews_relationship(self):
+        """Access received reviews through the business user."""
+        self.assertIn(
+            self.review,
+            self.business.received_reviews.all(),
+        )
+
+    def test_customer_written_reviews_relationship(self):
+        """Access written reviews through the reviewer."""
+        self.assertIn(
+            self.review,
+            self.customer.written_reviews.all(),
+        )
+
+    def test_minimum_rating_validation(self):
+        """Accept the minimum valid rating."""
+        self.review.rating = 1
+        self.review.full_clean()
+
+    def test_maximum_rating_validation(self):
+        """Accept the maximum valid rating."""
+        self.review.rating = 5
+        self.review.full_clean()
+
+    def test_rating_below_minimum_is_invalid(self):
+        """Reject ratings below the minimum allowed value."""
+        self.review.rating = 0
+        with self.assertRaises(ValidationError) as context:
+            self.review.full_clean()
+        self.assertIn("rating", context.exception.message_dict)
+
+    def test_rating_above_maximum_is_invalid(self):
+        """Reject ratings above the maximum allowed value."""
+        self.review.rating = 6
+        with self.assertRaises(ValidationError) as context:
+            self.review.full_clean()
+        self.assertIn("rating", context.exception.message_dict)
+
+    def test_empty_description_is_invalid(self):
+        """Reject reviews without a description."""
+        self.review.description = ""
+        with self.assertRaises(ValidationError) as context:
+            self.review.full_clean()
+        self.assertIn("description", context.exception.message_dict)
+
+    def test_duplicate_review_violates_unique_constraint(self):
+        """Prevent duplicate reviews at the database level."""
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                self.create_review(self.business, self.customer)
+        self.assertEqual(Review.objects.count(), 1)
+
+    def test_different_reviewers_can_review_same_business(self):
+        """Allow multiple reviewers for the same business user."""
+        review = self.create_review(self.business, self.other_customer)
+        self.assertIsNotNone(review.pk)
+        self.assertEqual(Review.objects.count(), 2)
+
+    def test_reviewer_can_review_different_businesses(self):
+        """Allow a reviewer to review different business users."""
+        review = self.create_review(self.other_business, self.customer)
+        self.assertIsNotNone(review.pk)
+        self.assertEqual(Review.objects.count(), 2)
+
+    def test_business_deletion_cascades_to_reviews(self):
+        """Delete received reviews when a business user is deleted."""
+        review_id = self.review.pk
+        self.business.delete()
+        self.assertFalse(Review.objects.filter(pk=review_id).exists())
+
+    def test_reviewer_deletion_cascades_to_reviews(self):
+        """Delete written reviews when the reviewer is deleted."""
+        review_id = self.review.pk
+        self.customer.delete()
+        self.assertFalse(Review.objects.filter(pk=review_id).exists())
+
+    def test_review_deletion_preserves_users(self):
+        """Preserve both associated users when deleting a review."""
+        business_id = self.business.pk
+        reviewer_id = self.customer.pk
+        self.review.delete()
+        self.assertTrue(User.objects.filter(pk=business_id).exists())
+        self.assertTrue(User.objects.filter(pk=reviewer_id).exists())
+
+    def test_review_creation_timestamp_is_set(self):
+        """Automatically assign the review creation timestamp."""
+        self.assertIsNotNone(self.review.created_at)
+
+    def test_review_update_timestamp_is_set(self):
+        """Automatically assign the review modification timestamp."""
+        self.assertIsNotNone(self.review.updated_at)
+
+    def test_review_update_refreshes_timestamp(self):
+        """Refresh the modification timestamp when saving a review."""
+        Review.objects.filter(pk=self.review.pk).update(
+            updated_at=self.review.updated_at.replace(year=2000)
+        )
+        self.review.refresh_from_db()
+        previous_timestamp = self.review.updated_at
+        self.review.rating = 5
+        self.review.save()
+        self.review.refresh_from_db()
+        self.assertGreater(self.review.updated_at, previous_timestamp)
