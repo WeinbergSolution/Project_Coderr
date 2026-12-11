@@ -93,16 +93,14 @@ class ReviewUpdateSerializer(serializers.ModelSerializer):
         """Reject unauthorized fields and empty updates."""
         invalid_fields = set(self.initial_data) - set(self.Meta.fields)
         if invalid_fields:
-            raise serializers.ValidationError(
-                {
-                    field: "This field cannot be modified."
-                    for field in sorted(invalid_fields)
-                }
-            )
+            errors = {
+                field: "This field cannot be modified."
+                for field in sorted(invalid_fields)
+            }
+            raise serializers.ValidationError(errors)
         if not attrs:
-            raise serializers.ValidationError(
-                "At least one writable field is required."
-            )
+            message = "At least one writable field is required."
+            raise serializers.ValidationError(message)
         return attrs
 
     def to_representation(self, instance):
