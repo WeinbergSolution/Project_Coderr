@@ -297,9 +297,8 @@ class ProfileDetailTests(APITestCase):
         """Reject an email address belonging to another user."""
         self.other_user.email = "existing@example.com"
         self.other_user.save()
-        response = self.client.patch(
-            self.url, {"email": "existing@example.com"}
-        )
+        data = {"email": "existing@example.com"}
+        response = self.client.patch(self.url, data)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_update_invalid_email(self):
