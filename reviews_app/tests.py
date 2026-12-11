@@ -525,3 +525,238 @@ class ReviewCreateTests(ReviewTestBase):
             )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(Review.objects.count(), 1)
+
+
+class ReviewUpdateTests(ReviewTestBase):
+    """Test review updates, validation, and ownership permissions."""
+
+    def test_reviewer_can_update_review(self):
+        """Allow reviewers to update their own reviews."""
+        self.authenticate(self.customer)
+        data = {"rating": 5, "description": "Updated review."}
+        response = self.client.patch(self.detail_url, data, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.review.refresh_from_db()
+        self.assertEqual(self.review.rating, 5)
+        self.assertEqual(self.review.description, data["description"])
+
+    def test_update_rating_only(self):
+        """Allow rating updates without changing the description."""
+        self.authenticate(self.customer)
+        description = self.review.description
+        response = self.client.patch(self.detail_url, {"rating": 5}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.review.refresh_from_db()
+        self.assertEqual(self.review.rating, 5)
+        self.assertEqual(self.review.description, description)
+
+    def test_update_description_only(self):
+        """Allow description updates without changing the rating."""
+        self.authenticate(self.customer)
+        rating = self.review.rating
+        response = self.client.patch(
+            self.detail_url,
+            {"description": "Updated description."},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.review.refresh_from_db()
+        self.assertEqual(self.review.rating, rating)
+        self.assertEqual(self.review.description, "Updated description.")
+
+    def test_anonymous_user_cannot_update_review(self):
+        """Reject unauthenticated review update requests."""
+        response = self.client.patch(self.detail_url, {"rating": 5}, format="json")
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+    def test_other_customer_cannot_update_review(self):
+        """Prevent customers from updating another user's review."""
+        self.authenticate(self.other_customer)
+        response = self.client.patch(self.detail_url, {"rating": 5}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_reviewed_business_cannot_update_review(self):
+        """Prevent business users from modifying received reviews."""
+        self.authenticate(self.business)
+        response = self.client.patch(self.detail_url, {"rating": 5}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_other_business_cannot_update_review(self):
+        """Prevent unrelated business users from updating reviews."""
+        self.authenticate(self.other_business)
+        response = self.client.patch(self.detail_url, {"rating": 5}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_nonexistent_review_cannot_be_updated(self):
+        """Return not found when the requested review does not exist."""
+        self.authenticate(self.customer)
+        url = reverse("review-detail", kwargs={"pk": 999999})
+        response = self.client.patch(url, {"rating": 5}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_update_response_fields(self):
+        """Return the complete documented review response."""
+        self.authenticate(self.customer)
+        response = self.client.patch(self.detail_url, {"rating": 5}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        expected_fields = {
+            "id",
+            "business_user",
+            "reviewer",
+            "rating",
+            "description",
+            "created_at",
+            "updated_at",
+        }
+        self.assertEqual(set(response.data), expected_fields)
+
+    def test_invalid_rating_values(self):
+        """Reject invalid rating values during review updates."""
+        self.authenticate(self.customer)
+        for value in (0, -1, 6, 1.5, "invalid", None):
+            with self.subTest(value=value):
+                response = self.client.patch(
+                    self.detail_url, {"rating": value}, format="json"
+                )
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_invalid_description_values(self):
+        """Reject invalid descriptions during review updates."""
+        self.authenticate(self.customer)
+        for value in ("", "   ", None):
+            with self.subTest(value=value):
+                response = self.client.patch(
+                    self.detail_url,
+                    {"description": value},
+                    format="json",
+                )
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_minimum_rating_is_accepted(self):
+        """Accept the minimum supported rating during updates."""
+        self.authenticate(self.customer)
+        response = self.client.patch(self.detail_url, {"rating": 1}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["rating"], 1)
+
+    def test_maximum_rating_is_accepted(self):
+        """Accept the maximum supported rating during updates."""
+        self.authenticate(self.customer)
+        response = self.client.patch(self.detail_url, {"rating": 5}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["rating"], 5)
+
+    def test_reviewer_cannot_be_changed(self):
+        """Reject attempts to modify the original reviewer."""
+        self.authenticate(self.customer)
+        response = self.client.patch(
+            self.detail_url,
+            {"reviewer": self.other_customer.pk},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.review.refresh_from_db()
+        self.assertEqual(self.review.reviewer_id, self.customer.pk)
+
+    def test_business_user_cannot_be_changed(self):
+        """Reject attempts to modify the reviewed business user."""
+        self.authenticate(self.customer)
+        response = self.client.patch(
+            self.detail_url,
+            {"business_user": self.other_business.pk},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.review.refresh_from_db()
+        self.assertEqual(self.review.business_user_id, self.business.pk)
+
+    def test_read_only_fields_cannot_be_changed(self):
+        """Reject modifications to identifiers and timestamps."""
+        self.authenticate(self.customer)
+        for field in ("id", "created_at", "updated_at"):
+            with self.subTest(field=field):
+                response = self.client.patch(
+                    self.detail_url, {field: "invalid"}, format="json"
+                )
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_unknown_field_is_rejected(self):
+        """Reject unsupported fields during review updates."""
+        self.authenticate(self.customer)
+        response = self.client.patch(
+            self.detail_url, {"unknown_field": "value"}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_empty_update_is_rejected(self):
+        """Reject review updates without writable fields."""
+        self.authenticate(self.customer)
+        response = self.client.patch(self.detail_url, {}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_invalid_update_does_not_modify_review(self):
+        """Preserve stored values when update validation fails."""
+        self.authenticate(self.customer)
+        rating = self.review.rating
+        response = self.client.patch(
+            self.detail_url,
+            {"rating": 5, "reviewer": self.other_customer.pk},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.review.refresh_from_db()
+        self.assertEqual(self.review.rating, rating)
+
+    def test_created_at_remains_unchanged(self):
+        """Preserve the original review creation timestamp."""
+        self.authenticate(self.customer)
+        created_at = self.review.created_at
+        response = self.client.patch(self.detail_url, {"rating": 5}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.review.refresh_from_db()
+        self.assertEqual(self.review.created_at, created_at)
+
+    def test_updated_at_is_updated(self):
+        """Refresh the modification timestamp after a valid update."""
+        self.authenticate(self.customer)
+        Review.objects.filter(pk=self.review.pk).update(
+            updated_at=self.review.updated_at.replace(year=2000)
+        )
+        self.review.refresh_from_db()
+        updated_at = self.review.updated_at
+        response = self.client.patch(self.detail_url, {"rating": 5}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.review.refresh_from_db()
+        self.assertGreater(self.review.updated_at, updated_at)
+
+    def test_put_method_is_not_allowed(self):
+        """Reject full review replacement requests."""
+        self.authenticate(self.customer)
+        response = self.client.put(self.detail_url, {"rating": 5}, format="json")
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
+
+    def test_get_method_is_not_allowed(self):
+        """Reject individual review retrieval requests."""
+        self.authenticate(self.customer)
+        response = self.client.get(self.detail_url)
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
+
+    def test_post_method_is_not_allowed(self):
+        """Reject creation requests on the review detail endpoint."""
+        self.authenticate(self.customer)
+        response = self.client.post(
+            self.detail_url, self.get_review_data(), format="json"
+        )
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
